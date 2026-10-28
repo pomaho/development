@@ -12,6 +12,8 @@ Schedule::command('amo:prune-webhook-events')->dailyAt('03:10');
 
 Schedule::command('amo:check-sync-health')->everyThirtyMinutes();
 
+Schedule::command('amo:report-freshness-digest')->dailyAt('09:00');
+
 // Keeps custom field enum labels (managers, recruiters, loss reasons, etc.) current —
 // without this, a newly added amoCRM field option shows as a raw "Менеджер {id}" fallback
 // in reports until someone runs amo:crm-audit --structure-only by hand.
