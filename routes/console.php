@@ -10,7 +10,9 @@ Schedule::command('amo:prune-api-logs')->dailyAt('03:00');
 
 Schedule::command('amo:prune-webhook-events')->dailyAt('03:10');
 
-Schedule::command('amo:check-sync-health')->everyThirtyMinutes();
+Schedule::command('amo:check-sync-health')
+    ->everyThirtyMinutes()
+    ->pingOnSuccessIf((bool) config('alerts.heartbeat_url'), (string) config('alerts.heartbeat_url'));
 
 Schedule::command('amo:report-freshness-digest')->dailyAt('09:00');
 

@@ -12,4 +12,10 @@ return [
     // How many times over its configured interval a sync schedule may be
     // overdue before it's considered stuck and reported.
     'stale_schedule_multiplier' => (int) env('ALERTS_STALE_SCHEDULE_MULTIPLIER', 3),
+
+    // External dead-man's switch (e.g. a healthchecks.io check URL), pinged after each
+    // successful amo:check-sync-health run. If the scheduler, the app container or the
+    // whole server goes down, every internal check goes silent with it — only an
+    // outside service noticing the missing ping can still raise the alarm.
+    'heartbeat_url' => env('ALERTS_HEARTBEAT_URL'),
 ];
