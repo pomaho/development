@@ -10,6 +10,7 @@ use App\Models\LeadSyncSchedule;
 use App\Models\TaskStatisticsSyncRun;
 use App\Services\Alerts\TelegramNotifier;
 use App\Services\Amo\Webhooks\AmoWebhooksRegistrationService;
+use App\Services\Monitoring\ReportDataFreshness;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -21,12 +22,13 @@ class AmoCheckSyncHealthCommand extends Command
 
     protected $description = 'Alert when sync schedules are failing or have gone quiet for longer than expected.';
 
-    public function handle(TelegramNotifier $notifier, AmoWebhooksRegistrationService $webhooksService): int
+    public function handle(TelegramNotifier $notifier, AmoWebhooksRegistrationService $webhooksService, ReportDataFreshness $freshness): int
     {
         $this->reportFailedRuns($notifier);
         $this->reportStaleSchedules($notifier);
         $this->reportFutureSyncWatermarks($notifier);
         $this->reportMissingLeadStatusEvents($notifier);
+        $this->reportStaleReportData($notifier, $freshness);
         $this->reportDisabledWebhooks($notifier, $webhooksService);
 
         return self::SUCCESS;
@@ -172,6 +174,32 @@ class AmoCheckSyncHealthCommand extends Command
                 "Аккаунт: {$domain}\n".
                 "За сутки до {$to->toDateTimeString()}: обновлено сделок {$updatedLeads}, событий смены этапа {$events}.\n".
                 'Воронки по этапам и отчёты по менеджерам будут занижены.',
+                minutes: 360,
+            );
+        }
+    }
+
+    /**
+     * One alert per stale data source, naming the reports it makes outdated — so the
+     * question "can this report be trusted right now" is answered by the data itself.
+     */
+    private function reportStaleReportData(TelegramNotifier $notifier, ReportDataFreshness $freshness): void
+    {
+        foreach ($freshness->sources() as $source) {
+            if (! $source['stale']) {
+                continue;
+            }
+
+            $domain = $source['account']->base_domain ?? "id {$source['account']->id}";
+            $since = $source['fresh_at']?->format('d.m.Y H:i') ?? 'никогда';
+
+            $notifier->sendThrottled(
+                "report_data_stale:{$source['account']->id}:{$source['label']}",
+                "🟠 Данные для отчётов устарели\n\n".
+                "Аккаунт: {$domain}\n".
+                "Данные: {$source['label']}\n".
+                "Последнее подтверждённое обновление: {$since} (допустимо до {$source['max_age_hours']} ч)\n".
+                'Отчёты: '.implode(', ', $source['reports']),
                 minutes: 360,
             );
         }

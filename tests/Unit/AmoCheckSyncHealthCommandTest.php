@@ -49,6 +49,21 @@ class AmoCheckSyncHealthCommandTest extends TestCase
         $this->assertNotContains("sync_watermark_future:{$account->id}", array_keys($alerts));
     }
 
+    public function test_alerts_when_a_report_depends_on_stale_data(): void
+    {
+        $account = $this->account();
+        $widget = \App\Models\DashboardWidget::query()->create(['code' => 'manager_topup_dashboard', 'name' => 'Доплаты по менеджерам', 'component_key' => 'x', 'is_enabled' => true]);
+        \App\Models\AmoAccountDashboardWidget::query()->create(['amo_account_id' => $account->id, 'dashboard_widget_id' => $widget->id, 'public_key' => 'key-1', 'is_enabled' => true, 'config' => ['pipeline_id' => 10]]);
+
+        $alerts = $this->captureAlerts();
+
+        // Nothing for this pipeline was ever synced.
+        $message = collect($alerts)->first(fn (string $message, string $key): bool => str_starts_with($key, "report_data_stale:{$account->id}:"));
+        $this->assertNotNull($message);
+        $this->assertStringContainsString('Доплаты по менеджерам', $message);
+        $this->assertStringContainsString('никогда', $message);
+    }
+
     /**
      * @return array<string, string> dedup key => message
      */
