@@ -13,7 +13,6 @@ use Illuminate\Support\Facades\Cache;
 class AmoManagerTopupService
 {
     private const DEFAULT_PREPAYMENT_FIELD_ID = 845975;
-    private const DEFAULT_MANAGER_FIELD_ID = 845835;
     private const DEFAULT_TOPUP_DATE_FIELD_ID = 845843;
     private const DEFAULT_PREPAYMENT_DATE_FIELD_ID = 845841;
     private const DEFAULT_CATEGORY_FIELD_ID = 845859;
@@ -47,7 +46,7 @@ class AmoManagerTopupService
     ): array {
         $pipelineId = (int) data_get($config, 'pipeline_id', 0);
         $prepaymentFieldId = (int) data_get($config, 'prepayment_field_id', self::DEFAULT_PREPAYMENT_FIELD_ID);
-        $managerFieldId = (int) data_get($config, 'manager_field_id', self::DEFAULT_MANAGER_FIELD_ID);
+        $responsibleNames = $account->usersSnapshots()->pluck('name', 'amo_user_id')->all();
         $topupDateFieldId = (int) data_get($config, 'topup_date_field_id', self::DEFAULT_TOPUP_DATE_FIELD_ID);
         $excludedStatusIds = $this->excludedStatusIds($account, $pipelineId);
 
@@ -58,13 +57,13 @@ class AmoManagerTopupService
         $total = 0;
 
         CrmEntitySnapshot::query()
-            ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values', 'raw'])
+            ->select(['id', 'external_id', 'name', 'responsible_user_id', 'entity_created_at', 'custom_fields_values', 'raw'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
             ->when($excludedStatusIds !== [], fn ($q) => $q->whereNotIn('status_id', $excludedStatusIds))
             ->orderBy('id')
-            ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $fromDate, $toDate, $timezone, $prepaymentFieldId, $managerFieldId, $topupDateFieldId, $managerFilter): void {
+            ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $fromDate, $toDate, $timezone, $prepaymentFieldId, $responsibleNames, $topupDateFieldId, $managerFilter): void {
                 foreach ($chunk as $lead) {
                     $customFields = $lead->custom_fields_values ?? [];
                     $raw = $lead->raw ?? [];
@@ -74,10 +73,7 @@ class AmoManagerTopupService
                         continue;
                     }
 
-                    $managerName = $this->textFieldValue($customFields, $managerFieldId);
-                    if (empty($managerName)) {
-                        continue;
-                    }
+                    $managerName = $this->responsibleName($lead, $responsibleNames);
 
                     if ($managerFilter !== '' && $managerName !== $managerFilter) {
                         continue;
@@ -148,7 +144,7 @@ class AmoManagerTopupService
     ): array {
         $pipelineId = (int) data_get($config, 'pipeline_id', 0);
         $prepaymentFieldId = (int) data_get($config, 'prepayment_field_id', self::DEFAULT_PREPAYMENT_FIELD_ID);
-        $managerFieldId = (int) data_get($config, 'manager_field_id', self::DEFAULT_MANAGER_FIELD_ID);
+        $responsibleNames = $account->usersSnapshots()->pluck('name', 'amo_user_id')->all();
         $prepaymentDateFieldId = (int) data_get($config, 'prepayment_date_field_id', self::DEFAULT_PREPAYMENT_DATE_FIELD_ID);
         $excludedStatusIds = $this->excludedStatusIds($account, $pipelineId);
 
@@ -159,13 +155,13 @@ class AmoManagerTopupService
         $total = 0;
 
         CrmEntitySnapshot::query()
-            ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values', 'raw'])
+            ->select(['id', 'external_id', 'name', 'responsible_user_id', 'entity_created_at', 'custom_fields_values', 'raw'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
             ->when($excludedStatusIds !== [], fn ($q) => $q->whereNotIn('status_id', $excludedStatusIds))
             ->orderBy('id')
-            ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $fromDate, $toDate, $timezone, $prepaymentFieldId, $managerFieldId, $prepaymentDateFieldId, $managerFilter): void {
+            ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $fromDate, $toDate, $timezone, $prepaymentFieldId, $responsibleNames, $prepaymentDateFieldId, $managerFilter): void {
                 foreach ($chunk as $lead) {
                     $customFields = $lead->custom_fields_values ?? [];
                     $raw = $lead->raw ?? [];
@@ -175,10 +171,7 @@ class AmoManagerTopupService
                         continue;
                     }
 
-                    $managerName = $this->textFieldValue($customFields, $managerFieldId);
-                    if (empty($managerName)) {
-                        continue;
-                    }
+                    $managerName = $this->responsibleName($lead, $responsibleNames);
 
                     if ($managerFilter !== '' && $managerName !== $managerFilter) {
                         continue;
@@ -307,7 +300,7 @@ class AmoManagerTopupService
     ): array {
         $pipelineId = (int) data_get($config, 'pipeline_id', 0);
         $prepaymentFieldId = (int) data_get($config, 'prepayment_field_id', self::DEFAULT_PREPAYMENT_FIELD_ID);
-        $managerFieldId = (int) data_get($config, 'manager_field_id', self::DEFAULT_MANAGER_FIELD_ID);
+        $responsibleNames = $account->usersSnapshots()->pluck('name', 'amo_user_id')->all();
         $topupDateFieldId = (int) data_get($config, 'topup_date_field_id', self::DEFAULT_TOPUP_DATE_FIELD_ID);
         $excludedStatusIds = $this->excludedStatusIds($account, $pipelineId);
 
@@ -319,13 +312,13 @@ class AmoManagerTopupService
         $monthlyTotals = [];
 
         CrmEntitySnapshot::query()
-            ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values', 'raw'])
+            ->select(['id', 'external_id', 'name', 'responsible_user_id', 'entity_created_at', 'custom_fields_values', 'raw'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
             ->when($excludedStatusIds !== [], fn ($q) => $q->whereNotIn('status_id', $excludedStatusIds))
             ->orderBy('id')
-            ->chunkById(500, function ($chunk) use (&$managers, &$allManagerNames, &$monthlyTotals, $fromDate, $toDate, $timezone, $prepaymentFieldId, $managerFieldId, $topupDateFieldId, $selectedManagers): void {
+            ->chunkById(500, function ($chunk) use (&$managers, &$allManagerNames, &$monthlyTotals, $fromDate, $toDate, $timezone, $prepaymentFieldId, $responsibleNames, $topupDateFieldId, $selectedManagers): void {
                 foreach ($chunk as $lead) {
                     $customFields = $lead->custom_fields_values ?? [];
                     $raw = $lead->raw ?? [];
@@ -335,10 +328,7 @@ class AmoManagerTopupService
                         continue;
                     }
 
-                    $managerName = $this->textFieldValue($customFields, $managerFieldId);
-                    if (empty($managerName)) {
-                        continue;
-                    }
+                    $managerName = $this->responsibleName($lead, $responsibleNames);
 
                     $price = (float) ($raw['price'] ?? 0);
                     if ($price <= 0) {
@@ -418,7 +408,7 @@ class AmoManagerTopupService
     ): array {
         $pipelineId = (int) data_get($config, 'pipeline_id', 0);
         $prepaymentFieldId = (int) data_get($config, 'prepayment_field_id', self::DEFAULT_PREPAYMENT_FIELD_ID);
-        $managerFieldId = (int) data_get($config, 'manager_field_id', self::DEFAULT_MANAGER_FIELD_ID);
+        $responsibleNames = $account->usersSnapshots()->pluck('name', 'amo_user_id')->all();
         $prepaymentDateFieldId = (int) data_get($config, 'prepayment_date_field_id', self::DEFAULT_PREPAYMENT_DATE_FIELD_ID);
         $excludedStatusIds = $this->excludedStatusIds($account, $pipelineId);
 
@@ -428,13 +418,13 @@ class AmoManagerTopupService
         $managers = [];
 
         CrmEntitySnapshot::query()
-            ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values', 'raw'])
+            ->select(['id', 'external_id', 'name', 'responsible_user_id', 'entity_created_at', 'custom_fields_values', 'raw'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
             ->when($excludedStatusIds !== [], fn ($q) => $q->whereNotIn('status_id', $excludedStatusIds))
             ->orderBy('id')
-            ->chunkById(500, function ($chunk) use (&$managers, $fromDate, $toDate, $timezone, $prepaymentFieldId, $managerFieldId, $prepaymentDateFieldId): void {
+            ->chunkById(500, function ($chunk) use (&$managers, $fromDate, $toDate, $timezone, $prepaymentFieldId, $responsibleNames, $prepaymentDateFieldId): void {
                 foreach ($chunk as $lead) {
                     $customFields = $lead->custom_fields_values ?? [];
 
@@ -443,10 +433,7 @@ class AmoManagerTopupService
                         continue;
                     }
 
-                    $managerName = $this->textFieldValue($customFields, $managerFieldId);
-                    if (empty($managerName)) {
-                        continue;
-                    }
+                    $managerName = $this->responsibleName($lead, $responsibleNames);
 
                     $prepayment = $this->numericFieldValue($customFields, $prepaymentFieldId);
                     if ($prepayment === null || $prepayment <= 0) {
@@ -672,6 +659,13 @@ class AmoManagerTopupService
         ]);
     }
 
+    private function responsibleName(CrmEntitySnapshot $lead, array $names): string
+    {
+        $id = (int) $lead->responsible_user_id;
+
+        return $names[$id] ?? ($id > 0 ? "Пользователь #{$id}" : 'Без ответственного');
+    }
+
     private function numericFieldValue(array $customFields, int $fieldId): ?float
     {
         foreach ($customFields as $field) {
@@ -743,7 +737,7 @@ class AmoManagerTopupService
     private function cacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, array $selectedManagers, string $timezone): string
     {
         return implode(':', [
-            'amo_manager_topup_breakdown',
+            'amo_responsible_topup_breakdown',
             $account->id,
             $from?->toDateString() ?? 'null',
             $to?->toDateString() ?? 'null',
@@ -756,7 +750,7 @@ class AmoManagerTopupService
     private function prepaymentCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone): string
     {
         return implode(':', [
-            'amo_manager_prepayment_breakdown',
+            'amo_responsible_prepayment_breakdown',
             $account->id,
             $from?->toDateString() ?? 'null',
             $to?->toDateString() ?? 'null',

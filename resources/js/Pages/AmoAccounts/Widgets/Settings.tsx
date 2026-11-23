@@ -42,7 +42,6 @@ type RecruiterConfig = {
 
 type TopupConfig = {
     pipeline_id?: number | string | null;
-    manager_field_id?: number | string | null;
     prepayment_field_id?: number | string | null;
     topup_date_field_id?: number | string | null;
 };
@@ -189,14 +188,9 @@ function TopupSettingsForm({ config, pipelines, leadFields }: {
         <>
             <PipelineSelect pipelines={pipelines} value={config.pipeline_id} />
 
-            <FieldSelect
-                label="Поле «Менеджер»"
-                name="manager_field_id"
-                value={config.manager_field_id}
-                leadFields={leadFields}
-                placeholder="Выберите поле..."
-                hint="По этому полю будет группировка сделок в отчёте."
-            />
+            <p className={hintClass}>
+                Доплаты и предоплаты группируются по стандартному ответственному сделки в amoCRM.
+            </p>
 
             <FieldSelect
                 label="Поле «Сумма предоплаты»"

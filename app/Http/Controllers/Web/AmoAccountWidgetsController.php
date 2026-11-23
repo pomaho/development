@@ -137,7 +137,6 @@ class AmoAccountWidgetsController extends Controller
         if ($isTopupWidget) {
             $config = [
                 'pipeline_id' => data_get($rawConfig, 'pipeline_id'),
-                'manager_field_id' => data_get($rawConfig, 'manager_field_id'),
                 'prepayment_field_id' => data_get($rawConfig, 'prepayment_field_id'),
                 'topup_date_field_id' => data_get($rawConfig, 'topup_date_field_id'),
             ];
@@ -268,15 +267,12 @@ class AmoAccountWidgetsController extends Controller
 
     private function buildTopupConfig(AmoAccount $amoAccount, array $data, ?CrmPipelineSnapshot $pipeline): array
     {
-        $managerField = $this->resolveLeadField($amoAccount, $data['manager_field_id'] ?? null, 'manager_field_id');
         $prepaymentField = $this->resolveLeadField($amoAccount, $data['prepayment_field_id'] ?? null, 'prepayment_field_id');
         $topupDateField = $this->resolveLeadField($amoAccount, $data['topup_date_field_id'] ?? null, 'topup_date_field_id');
 
         return [
             'pipeline_id' => $pipeline?->amo_pipeline_id,
             'pipeline_name' => $pipeline?->name,
-            'manager_field_id' => $managerField?->amo_field_id,
-            'manager_field_name' => $managerField?->name,
             'prepayment_field_id' => $prepaymentField?->amo_field_id,
             'prepayment_field_name' => $prepaymentField?->name,
             'topup_date_field_id' => $topupDateField?->amo_field_id,
