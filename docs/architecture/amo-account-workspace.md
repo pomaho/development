@@ -270,6 +270,10 @@ The application should keep four separate data layers:
    Precomputed report rows, dashboard cache versions, aggregate tables.
 ```
 
+`AmoTaskStatisticsService` versions report caches separately for tasks, leads, and lead-status history. Task reports depend on `tasks`; recruiting and lead reports depend on `leads`; stage funnels and manager pipeline statistics depend on both `leads` and `events`. The lead-status watermark depends only on `events`. Every key also includes the account's global version so a full refresh after structure or settings changes still invalidates all reports.
+
+Webhooks (including deletes) and entity syncs invalidate the affected entity version after saving data. Open-task refreshes invalidate task reports, while standalone lead-status event syncs invalidate history-dependent reports. Cache lifetimes stay at 10 minutes for reports and one day for the history watermark; scoped invalidation adds no freshness delay. A lead update still invalidates all lead-based blocks, since per-field and per-pipeline invalidation is not part of this split.
+
 The current `crm_entity_snapshots` table is acceptable for MVP and flexible sync workflows. If entity volume grows, split high-volume entities into dedicated tables:
 
 ```text

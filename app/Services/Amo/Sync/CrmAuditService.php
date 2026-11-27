@@ -322,6 +322,10 @@ class CrmAuditService
             $count++;
         });
 
+        if ($count > 0 && in_array($entityType, ['leads', 'tasks', 'events'], true)) {
+            app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($account, $entityType);
+        }
+
         return $count;
     }
 

@@ -112,6 +112,10 @@ class AmoWebhookService
                 ->where('external_id', $event->entity_id)
                 ->delete();
 
+            if (in_array($event->entity_type, ['leads', 'tasks'], true)) {
+                app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($event->account, $event->entity_type);
+            }
+
             $event->forceFill([
                 'status' => AmoWebhookEvent::STATUS_PROCESSED,
                 'processed_at' => now(),
@@ -129,7 +133,7 @@ class AmoWebhookService
         }
 
         if (in_array($event->entity_type, ['leads', 'tasks'], true)) {
-            app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($event->account);
+            app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($event->account, $event->entity_type);
         }
 
         $event->forceFill([

@@ -30,6 +30,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class AmoServicesTest extends TestCase
@@ -1757,6 +1758,7 @@ class AmoServicesTest extends TestCase
 
     public function test_lead_status_event_sync_keeps_only_pipelines_reports_read(): void
     {
+        Cache::flush();
         $account = AmoAccount::query()->create(['name' => 'Client', 'base_domain' => 'client.amocrm.ru']);
         foreach ([[10, 'Массовый подбор'], [20, 'Менеджеры подбор'], [30, 'Интеграция авито']] as [$pipelineId, $name]) {
             CrmPipelineSnapshot::query()->create([
@@ -1798,6 +1800,38 @@ class AmoServicesTest extends TestCase
             ['e-into-mass', 'e-managers', 'e-mass', 'e-out-of-managers'],
             CrmEntitySnapshot::query()->where('entity_type', 'events')->orderBy('external_id')->pluck('external_id')->all(),
         );
+        $this->assertNotNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:events"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:tasks"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:leads"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}"));
+    }
+
+    public function test_lead_status_watermark_keeps_its_cache_until_status_history_changes(): void
+    {
+        Cache::flush();
+        $account = AmoAccount::query()->create(['name' => 'Client', 'base_domain' => 'client.amocrm.ru']);
+        $saveEvent = fn (string $id, Carbon $at) => CrmEntitySnapshot::query()->create([
+            'amo_account_id' => $account->id,
+            'entity_type' => 'events',
+            'external_id' => $id,
+            'entity_created_at' => $at,
+            'raw' => ['type' => 'lead_status_changed'],
+            'synced_at' => now(),
+        ]);
+        $older = now()->subHours(2);
+        $newer = now()->subHour();
+        $saveEvent('old-status-event', $older);
+        $service = new AmoTaskStatisticsService();
+        $watermark = new \ReflectionMethod($service, 'leadStatusEventsSyncedThrough');
+        $this->assertSame($older->toDateTimeString(), $watermark->invoke($service, $account));
+        $saveEvent('new-status-event', $newer);
+
+        foreach (['leads', 'tasks'] as $entityType) {
+            $service->refreshDashboardCacheVersion($account, $entityType);
+            $this->assertSame($older->toDateTimeString(), $watermark->invoke($service, $account));
+        }
+        $service->refreshDashboardCacheVersion($account, 'events');
+        $this->assertSame($newer->toDateTimeString(), $watermark->invoke($service, $account));
     }
 
     public function test_task_statistics_job_never_moves_cursor_into_the_future(): void
@@ -1891,6 +1925,10 @@ class AmoServicesTest extends TestCase
     public function test_amo_webhook_service_refreshes_lead_snapshot(): void
     {
         $account = $this->accountWithToken($this->longLivedJwt());
+        $statistics = Mockery::mock(AmoTaskStatisticsService::class);
+        $statistics->shouldReceive('refreshDashboardCacheVersion')->once()
+            ->with(Mockery::on(fn (AmoAccount $passed): bool => $passed->id === $account->id), 'leads');
+        $this->app->instance(AmoTaskStatisticsService::class, $statistics);
         $event = AmoWebhookEvent::query()->create([
             'amo_account_id' => $account->id,
             'event_type' => 'leads.update',
@@ -2014,15 +2052,23 @@ class AmoServicesTest extends TestCase
         $this->assertSame('event-200', $task->raw['_task_statistics']['completed_event_id']);
         $this->assertSame('task_completed', $storedEvent->name);
         $this->assertSame(200, $storedEvent->embedded['entity_id']);
-        $this->assertNotNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}"));
+        $this->assertNotNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:tasks"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:leads"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}:events"));
+        $this->assertNull(Cache::get("amo_task_overdue_dashboard_version:{$account->id}"));
     }
 
-    public function test_amo_webhook_service_deletes_snapshot_for_delete_event(): void
+    #[DataProvider('deletedEntityTypes')]
+    public function test_amo_webhook_service_deletes_snapshot_for_delete_event(string $entityType): void
     {
         $account = $this->accountWithToken($this->longLivedJwt());
+        $statistics = Mockery::mock(AmoTaskStatisticsService::class);
+        $statistics->shouldReceive('refreshDashboardCacheVersion')->once()
+            ->with(Mockery::on(fn (AmoAccount $passed): bool => $passed->id === $account->id), $entityType);
+        $this->app->instance(AmoTaskStatisticsService::class, $statistics);
         CrmEntitySnapshot::query()->create([
             'amo_account_id' => $account->id,
-            'entity_type' => 'leads',
+            'entity_type' => $entityType,
             'external_id' => '100',
             'name' => 'Deleted lead',
             'raw' => [],
@@ -2030,8 +2076,8 @@ class AmoServicesTest extends TestCase
         ]);
         $event = AmoWebhookEvent::query()->create([
             'amo_account_id' => $account->id,
-            'event_type' => 'leads.delete',
-            'entity_type' => 'leads',
+            'event_type' => $entityType.'.delete',
+            'entity_type' => $entityType,
             'entity_id' => '100',
             'payload' => ['id' => 100],
             'status' => AmoWebhookEvent::STATUS_PENDING,
@@ -2046,9 +2092,14 @@ class AmoServicesTest extends TestCase
         $this->assertSame(AmoWebhookEvent::STATUS_PROCESSED, $event->status);
         $this->assertDatabaseMissing('crm_entity_snapshots', [
             'amo_account_id' => $account->id,
-            'entity_type' => 'leads',
+            'entity_type' => $entityType,
             'external_id' => '100',
         ]);
+    }
+
+    public static function deletedEntityTypes(): array
+    {
+        return ['lead' => ['leads'], 'task' => ['tasks']];
     }
 
     public function test_crm_audit_sync_refreshes_recruiter_dashboard_cache(): void
@@ -2176,7 +2227,12 @@ class AmoServicesTest extends TestCase
 
     public function test_sync_simple_entity_preserves_literal_zero_name(): void
     {
+        Cache::flush();
         $account = $this->accountWithToken($this->longLivedJwt());
+        $versionKey = "amo_task_overdue_dashboard_version:{$account->id}";
+        Cache::put($versionKey, 'full-version', 600);
+        Cache::put($versionKey.':tasks', 'task-version', 600);
+        Cache::put($versionKey.':events', 'event-version', 600);
 
         $http = Mockery::mock(AmoFallbackHttpClient::class);
         $http->shouldReceive('get')
@@ -2200,6 +2256,10 @@ class AmoServicesTest extends TestCase
             ->where('entity_type', 'leads')
             ->where('external_id', '100')
             ->value('name'));
+        $this->assertNotNull(Cache::get($versionKey.':leads'));
+        $this->assertSame('full-version', Cache::get($versionKey));
+        $this->assertSame('task-version', Cache::get($versionKey.':tasks'));
+        $this->assertSame('event-version', Cache::get($versionKey.':events'));
     }
 
     public function test_exception_reporter_ignores_mistyped_console_commands(): void
@@ -2351,7 +2411,7 @@ class AmoServicesTest extends TestCase
         $this->assertSame(1000, $snapshot->raw['_task_statistics']['completed_at'], 'existing completion stats must be preserved');
     }
 
-    public function test_task_sync_service_refreshes_dashboard_cache_version_after_sync(): void
+    public function test_task_sync_service_preserves_cache_versions_when_sync_returns_no_data(): void
     {
         Cache::flush();
         $account = $this->accountWithToken('abcdef123456');
@@ -2359,12 +2419,42 @@ class AmoServicesTest extends TestCase
         $http = Mockery::mock(AmoFallbackHttpClient::class);
         $http->shouldReceive('get')->andReturn(['_page' => 1, '_page_count' => 1, '_embedded' => []]);
 
-        $versionBefore = Cache::get("amo_task_overdue_dashboard_version:{$account->id}");
+        $keys = array_map(fn (string $suffix): string => "amo_task_overdue_dashboard_version:{$account->id}".$suffix, ['', ':tasks', ':leads', ':events']);
+        foreach ($keys as $key) {
+            Cache::put($key, 'cached-version', 600);
+        }
+        $versionsBefore = Cache::many($keys);
 
         (new AmoTaskSyncService($http, $statisticsService))->sync($account);
 
-        $versionAfter = Cache::get("amo_task_overdue_dashboard_version:{$account->id}");
-        $this->assertNotSame($versionBefore, $versionAfter, 'dashboard cache version must be bumped after sync');
+        $this->assertSame($versionsBefore, Cache::many($keys), 'An empty sync must preserve cached reports');
+    }
+
+    public function test_task_sync_service_invalidates_only_tasks_when_open_tasks_are_refreshed(): void
+    {
+        Cache::flush();
+        $account = $this->accountWithToken('abcdef123456');
+        $versionKey = "amo_task_overdue_dashboard_version:{$account->id}";
+        foreach (['', ':tasks', ':leads', ':events'] as $suffix) {
+            Cache::put($versionKey.$suffix, 'cached-version', 600);
+        }
+        $http = Mockery::mock(AmoFallbackHttpClient::class);
+        $http->shouldReceive('get')->with($account, '/api/v4/tasks', Mockery::on(fn (array $q): bool => $q['filter[is_completed]'] === 1))
+            ->andReturn(['_page' => 1, '_page_count' => 1, '_embedded' => ['tasks' => []]]);
+        $http->shouldReceive('get')->with($account, '/api/v4/tasks', Mockery::on(fn (array $q): bool => $q['filter[is_completed]'] === 0))
+            ->andReturn(['_page' => 1, '_page_count' => 1, '_embedded' => ['tasks' => [[
+                'id' => 42, 'text' => 'Open task', 'is_completed' => false, 'created_at' => now()->timestamp,
+            ]]]]);
+        $http->shouldReceive('get')->with($account, '/api/v4/events', Mockery::any())
+            ->andReturn(['_page' => 1, '_page_count' => 1, '_embedded' => ['events' => []]]);
+
+        $counts = (new AmoTaskSyncService($http, new AmoTaskStatisticsService()))->sync($account);
+
+        $this->assertSame(1, $counts['open']);
+        $this->assertNotSame('cached-version', Cache::get($versionKey.':tasks'));
+        foreach (['', ':leads', ':events'] as $suffix) {
+            $this->assertSame('cached-version', Cache::get($versionKey.$suffix));
+        }
     }
 
     private function accountWithToken(string $token): AmoAccount

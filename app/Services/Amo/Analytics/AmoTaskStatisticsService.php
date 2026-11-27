@@ -10,6 +10,7 @@ use App\Models\CrmPipelineSnapshot;
 use App\Models\CrmPipelineStatusSnapshot;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 
 class AmoTaskStatisticsService
 {
@@ -304,9 +305,9 @@ class AmoTaskStatisticsService
         );
     }
 
-    public function refreshDashboardCacheVersion(AmoAccount $account): void
+    public function refreshDashboardCacheVersion(AmoAccount $account, ?string $entityType = null): void
     {
-        Cache::put($this->dashboardCacheVersionKey($account), (string) now()->getPreciseTimestamp(6), now()->addDays(2));
+        Cache::put($this->dashboardCacheVersionKey($account, $entityType), (string) Str::uuid(), now()->addDays(2));
     }
 
     public function recruiterLeadDistribution(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = [], string $timezone = 'UTC'): array
@@ -991,7 +992,7 @@ class AmoTaskStatisticsService
 
     private function managerPipelineFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
 
         return implode(':', [
             'amo_manager_pipeline_funnel',
@@ -1193,12 +1194,12 @@ class AmoTaskStatisticsService
      * Backed by the generated event_type column + ces_account_type_eventtype_created
      * index (MySQL answers this via "Select tables optimized away" — no row scan at
      * all), so still cheap uncached; kept cached anyway (a day, keyed on the dashboard
-     * cache version so a real resync invalidates it immediately) since there's no
+     * events cache version so a real resync invalidates it immediately) since there's no
      * reason to hit the DB for a value that only changes on resync.
      */
     private function leadStatusEventsSyncedThrough(AmoAccount $account): ?string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'events');
 
         return Cache::remember(
             "amo_lead_status_events_synced_through:{$account->id}:{$version}",
@@ -1311,7 +1312,7 @@ class AmoTaskStatisticsService
 
     private function massRecruitmentFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
 
         return implode(':', [
             'amo_mass_recruitment_funnel',
@@ -1512,7 +1513,7 @@ class AmoTaskStatisticsService
 
     private function lossReasonsCacheKey(string $prefix, AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             $prefix,
@@ -3395,7 +3396,7 @@ class AmoTaskStatisticsService
 
     private function projectCityVacancyBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_project_city_vacancy_breakdown',
@@ -3415,7 +3416,7 @@ class AmoTaskStatisticsService
 
     private function recruiterScheduleBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_recruiter_schedule_breakdown',
@@ -3433,7 +3434,7 @@ class AmoTaskStatisticsService
 
     private function shiftDateLeadsCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_shift_date_leads',
@@ -3448,7 +3449,7 @@ class AmoTaskStatisticsService
 
     private function avitoCabinetBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_avito_cabinet_breakdown',
@@ -3461,7 +3462,7 @@ class AmoTaskStatisticsService
 
     private function managerPipelineStatsCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
 
         return implode(':', [
             'amo_manager_pipeline_stats',
@@ -3477,7 +3478,7 @@ class AmoTaskStatisticsService
 
     private function managerPipelineAvitoCabinetCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_manager_pipeline_avito_cabinet',
@@ -3490,7 +3491,7 @@ class AmoTaskStatisticsService
 
     private function managerLeadDistributionCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_manager_lead_distribution',
@@ -3512,7 +3513,7 @@ class AmoTaskStatisticsService
 
     private function recruiterLeadDistributionCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_recruiter_lead_distribution',
@@ -3530,7 +3531,7 @@ class AmoTaskStatisticsService
 
     private function recruiterTeamCityBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'leads');
 
         return implode(':', [
             'amo_recruiter_team_city_breakdown',
@@ -3777,7 +3778,7 @@ class AmoTaskStatisticsService
 
     private function statisticsCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'tasks');
 
         return implode(':', [
             'amo_task_statistics',
@@ -3790,7 +3791,7 @@ class AmoTaskStatisticsService
 
     private function userOverdueTasksCacheKey(AmoAccount $account, int $userId, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'tasks');
 
         return implode(':', [
             'amo_task_user_overdue_tasks',
@@ -3804,7 +3805,7 @@ class AmoTaskStatisticsService
 
     private function dashboardCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = Cache::get($this->dashboardCacheVersionKey($account), 'initial');
+        $version = $this->dashboardCacheVersion($account, 'tasks');
 
         return implode(':', [
             'amo_task_overdue_dashboard',
@@ -3815,9 +3816,21 @@ class AmoTaskStatisticsService
         ]);
     }
 
-    private function dashboardCacheVersionKey(AmoAccount $account): string
+    private function dashboardCacheVersion(AmoAccount $account, string ...$entityTypes): string
     {
-        return "amo_task_overdue_dashboard_version:{$account->id}";
+        // The global version still supports full refreshes after structure/settings changes.
+        $keys = [$this->dashboardCacheVersionKey($account)];
+        foreach ($entityTypes as $entityType) {
+            $keys[] = $this->dashboardCacheVersionKey($account, $entityType);
+        }
+        $versions = Cache::many($keys);
+
+        return hash('sha256', implode(':', array_map(fn (string $key): string => $versions[$key] ?? 'initial', $keys)));
+    }
+
+    private function dashboardCacheVersionKey(AmoAccount $account, ?string $entityType = null): string
+    {
+        return "amo_task_overdue_dashboard_version:{$account->id}".($entityType === null ? '' : ":{$entityType}");
     }
 
     private function inPeriod(?Carbon $date, ?Carbon $from, ?Carbon $to): bool
