@@ -136,6 +136,7 @@ class AmoTaskStatisticsService
         // query alone dropped from ~60k rows scanned to an exact ~700-row index lookup.
         CrmEntitySnapshot::query()
             ->select(['id', 'responsible_user_id', 'entity_created_at', 'raw'])
+            ->forceIndex('ces_account_type_taskcompleted_created')
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'tasks')
             ->where('task_is_completed', true)
@@ -2525,7 +2526,7 @@ class AmoTaskStatisticsService
                 ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values'])
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
-                ->when($pipelineId > 0, fn ($query) => $query->where('pipeline_id', $pipelineId))
+                ->when($pipelineId > 0, fn ($query) => $query->where('pipeline_id', $pipelineId)->forceIndex('crm_entity_snapshots_pipeline_id_index'))
                 ->orderBy('id')
                 ->chunkById(500, function ($leads) use (&$intakeLeadIdsByEnum, &$transferLeadIdsByEnum, &$allIntakeLeadIds, &$missingIntakeLeads, &$missingIntakeCount, $field, $fieldName, $enumIdsByValue, $managerField, $managerFieldName, $managerEnumIdsByValue, $takenToWorkFieldId, $transferDateFieldId, $fromDate, $toDate, $timezone): void {
                     foreach ($leads as $lead) {
@@ -2727,7 +2728,7 @@ class AmoTaskStatisticsService
                 ->select(['id', 'external_id', 'status_id', 'entity_created_at', 'custom_fields_values'])
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
-                ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
+                ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId)->forceIndex('crm_entity_snapshots_pipeline_id_index'))
                 ->orderBy('id')
                 ->chunkById(500, function ($leads) use (&$receivedLeadIdsByEnum, &$scheduledLeadIdsByEnum, &$unassignedLeadIds, &$unassignedScheduledLeadIds, &$breakdownByEnum, $managerFieldIdInt, $managerFieldName, $managerEnumIdsByValue, $transferDateFieldId, $fromDate, $toDate, $timezone, $successStatusId, $locationFields): void {
                     foreach ($leads as $lead) {
@@ -3036,7 +3037,7 @@ class AmoTaskStatisticsService
                 ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values'])
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
-                ->when($pipelineId > 0, fn ($query) => $query->where('pipeline_id', $pipelineId))
+                ->when($pipelineId > 0, fn ($query) => $query->where('pipeline_id', $pipelineId)->forceIndex('crm_entity_snapshots_pipeline_id_index'))
                 ->orderBy('id')
                 ->chunkById(500, function ($leads) use (&$rows, &$totalLeads, &$withoutTeamCount, &$sourceColumns, $recruiterField, $managerField, $managerEnumIdsByValue, $teamField, $cityField, $sourceField, $recruiterNames, $recruiterEnumIdsByValue, $teamEnumIdsByValue, $cityEnumIdsByValue, $sourceEnumIdsByValue, $transferDateFieldId, $fromDate, $toDate, $timezone): void {
                     foreach ($leads as $lead) {
@@ -3340,7 +3341,7 @@ class AmoTaskStatisticsService
             ->select(['id', 'external_id', 'name', 'entity_created_at', 'custom_fields_values'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
-            ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId))
+            ->when($pipelineId > 0, fn ($q) => $q->where('pipeline_id', $pipelineId)->forceIndex('crm_entity_snapshots_pipeline_id_index'))
             ->orderBy('id')
             ->chunkById(500, function ($leads) use ($devCallback, $transferDateFieldId, $fromDate, $toDate, $timezone, $recruiterField, $recruiterEnumIdsByValue, $managerField, $managerEnumIdsByValue): void {
                 $filtered = $leads->filter(function ($lead) use ($transferDateFieldId, $fromDate, $toDate, $timezone, $recruiterField, $recruiterEnumIdsByValue, $managerField, $managerEnumIdsByValue): bool {
