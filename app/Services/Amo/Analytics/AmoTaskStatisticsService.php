@@ -310,6 +310,126 @@ class AmoTaskStatisticsService
         Cache::put($this->dashboardCacheVersionKey($account, $entityType), (string) Str::uuid(), now()->addDays(2));
     }
 
+    public function refreshLeadCacheVersion(AmoAccount $account, ?CrmEntitySnapshot $before, ?CrmEntitySnapshot $after): void
+    {
+        if ($before === null || $after === null) {
+            $this->refreshDashboardCacheVersion($account, 'leads');
+
+            return;
+        }
+
+        $scopes = [];
+        foreach (['pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'name'] as $column) {
+            $value = static fn (CrmEntitySnapshot $lead) => match ($column) {
+                'entity_created_at' => $lead->entity_created_at?->timestamp,
+                'pipeline_id', 'status_id', 'responsible_user_id' => (int) $lead->{$column},
+                default => $lead->{$column},
+            };
+            if ($value($before) !== $value($after)) {
+                $scopes[] = 'leads:'.$column;
+            }
+        }
+        $tags = static fn (CrmEntitySnapshot $lead): array => collect($lead->embedded['tags'] ?? [])->pluck('name')->sort()->values()->all();
+        if ($tags($before) !== $tags($after)) {
+            $scopes[] = 'leads:tags';
+        }
+
+        // MySQL JSON reorders object keys, while the API payload keeps its own order.
+        // Preserve value-list ordering (date/reason readers use the first value).
+        $normalise = static function (array $value) use (&$normalise): array {
+            foreach ($value as $key => $item) {
+                if (is_array($item)) {
+                    $value[$key] = $normalise($item);
+                }
+            }
+            if (! array_is_list($value)) {
+                ksort($value);
+            }
+
+            return $value;
+        };
+        $fields = static fn (CrmEntitySnapshot $lead): array => collect($lead->custom_fields_values ?? [])
+            ->map($normalise)
+            ->keyBy(fn (array $field) => (int) ($field['field_id'] ?? $field['id'] ?? 0) ?: ($field['field_name'] ?? $field['name'] ?? ''))
+            ->all();
+        $oldFields = $fields($before);
+        $newFields = $fields($after);
+        $unnamedIds = [];
+        foreach (array_unique([...array_keys($oldFields), ...array_keys($newFields)]) as $key) {
+            if (($oldFields[$key] ?? null) === ($newFields[$key] ?? null)) {
+                continue;
+            }
+            foreach ([$oldFields[$key] ?? null, $newFields[$key] ?? null] as $field) {
+                if ($field === null) {
+                    continue;
+                }
+                $id = (int) ($field['field_id'] ?? $field['id'] ?? 0);
+                $name = (string) ($field['field_name'] ?? $field['name'] ?? '');
+                if ($id > 0) {
+                    $scopes[] = $this->leadFieldCacheScope($id);
+                    if ($name === '') {
+                        $unnamedIds[] = $id;
+                    }
+                }
+                if ($name !== '') {
+                    $scopes[] = $this->leadFieldCacheScope($name);
+                }
+            }
+        }
+        if ($unnamedIds !== []) {
+            foreach (CrmCustomFieldSnapshot::query()->where('amo_account_id', $account->id)->where('entity_type', 'leads')->whereIn('amo_field_id', $unnamedIds)->pluck('name') as $name) {
+                $scopes[] = $this->leadFieldCacheScope($name);
+            }
+        }
+        $versions = [];
+        $version = (string) Str::uuid();
+        foreach (array_unique($scopes) as $scope) {
+            $versions[$this->dashboardCacheVersionKey($account, $scope)] = $version;
+            foreach (array_unique([(int) $before->pipeline_id, (int) $after->pipeline_id]) as $pipelineId) {
+                $pipelineScope = 'leads:pipeline:'.$pipelineId.':'.substr($scope, strlen('leads:'));
+                $versions[$this->dashboardCacheVersionKey($account, $pipelineScope)] = $version;
+            }
+        }
+        if ($versions !== []) {
+            ksort($versions);
+            Cache::putMany($versions, now()->addDays(2));
+        }
+    }
+
+    private function leadFieldCacheScope(int|string $field): string
+    {
+        return is_int($field) ? 'leads:field:'.$field : 'leads:field-name:'.hash('sha256', $field);
+    }
+
+    private function leadReportCacheVersion(AmoAccount $account, array $config, array $columns, array $fields = [], bool $events = false): string
+    {
+        $scopes = ['leads', 'leads:pipeline_id', 'leads:entity_created_at'];
+        foreach ($columns as $column) {
+            $scopes[] = 'leads:'.$column;
+        }
+        foreach ($fields as $key => $fallback) {
+            $field = $fallback;
+            if (is_string($key)) {
+                $field = is_int($fallback)
+                    ? (int) data_get($config, $key, $fallback)
+                    : ((int) data_get($config, $key.'_field_id', 0) ?: (string) (data_get($config, $key.'_field_name') ?: $fallback));
+            }
+            $scopes[] = $this->leadFieldCacheScope($field);
+        }
+        if ($events) {
+            $scopes[] = 'events';
+        }
+
+        $pipelineId = (int) data_get($config, 'pipeline_id', 0);
+        if ($pipelineId > 0) {
+            $scopes = array_map(fn (string $scope): string => str_starts_with($scope, 'leads:')
+                ? 'leads:pipeline:'.$pipelineId.':'.substr($scope, strlen('leads:'))
+                : $scope, $scopes);
+        }
+
+        return $this->dashboardCacheVersion($account, ...$scopes);
+    }
+
     public function recruiterLeadDistribution(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = [], string $timezone = 'UTC'): array
     {
         return Cache::remember(
@@ -992,7 +1112,7 @@ class AmoTaskStatisticsService
 
     private function managerPipelineFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
+        $version = $this->leadReportCacheVersion($account, [], ['status_id'], [], true);
 
         return implode(':', [
             'amo_manager_pipeline_funnel',
@@ -1312,7 +1432,7 @@ class AmoTaskStatisticsService
 
     private function massRecruitmentFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
+        $version = $this->leadReportCacheVersion($account, [], ['status_id'], [], true);
 
         return implode(':', [
             'amo_mass_recruitment_funnel',
@@ -1513,7 +1633,17 @@ class AmoTaskStatisticsService
 
     private function lossReasonsCacheKey(string $prefix, AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            [...$config, 'pipeline_id' => 0],
+            ['status_id'],
+            [
+                self::LOSS_REASON_FIELD_NAME,
+                'project' => self::PROJECT_FIELD_NAME,
+                'city' => self::CITY_FIELD_NAME,
+                'vacancy' => self::VACANCY_FIELD_NAME,
+            ],
+        );
 
         return implode(':', [
             $prefix,
@@ -3396,7 +3526,19 @@ class AmoTaskStatisticsService
 
     private function projectCityVacancyBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            $config,
+            [],
+            [
+                'recruiter' => self::RECRUITER_FIELD_NAME,
+                'project' => self::PROJECT_FIELD_NAME,
+                'city' => self::CITY_FIELD_NAME,
+                'vacancy' => self::VACANCY_FIELD_NAME,
+                'source' => self::SOURCE_FIELD_NAME,
+                ...(data_get($config, 'use_custom_date_fields') ? ['manager' => self::MANAGER_FIELD_NAME, 'team' => self::TEAM_FIELD_NAME, 'transfer_date_field_id' => self::TRANSFER_DATE_FIELD_ID] : []),
+            ],
+        );
 
         return implode(':', [
             'amo_project_city_vacancy_breakdown',
@@ -3416,7 +3558,16 @@ class AmoTaskStatisticsService
 
     private function recruiterScheduleBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            $config,
+            ['status_id'],
+            [
+                'recruiter' => self::RECRUITER_FIELD_NAME,
+                'manager' => self::MANAGER_FIELD_NAME,
+                ...(data_get($config, 'use_custom_date_fields') ? ['transfer_date_field_id' => self::TRANSFER_DATE_FIELD_ID] : []),
+            ],
+        );
 
         return implode(':', [
             'amo_recruiter_schedule_breakdown',
@@ -3434,7 +3585,18 @@ class AmoTaskStatisticsService
 
     private function shiftDateLeadsCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            [...$config, 'pipeline_id' => 0],
+            ['name', 'status_id'],
+            [
+                'shift_date' => self::SHIFT_DATE_FIELD_NAME,
+                self::CITY_FIELD_NAME,
+                self::TEAM_FIELD_NAME,
+                self::MANAGER_FIELD_NAME,
+                self::RECRUITER_FIELD_NAME,
+            ],
+        );
 
         return implode(':', [
             'amo_shift_date_leads',
@@ -3449,7 +3611,7 @@ class AmoTaskStatisticsService
 
     private function avitoCabinetBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion($account, [], ['status_id', 'tags']);
 
         return implode(':', [
             'amo_avito_cabinet_breakdown',
@@ -3462,7 +3624,18 @@ class AmoTaskStatisticsService
 
     private function managerPipelineStatsCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads', 'events');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            [...$config, 'pipeline_id' => 0],
+            ['status_id', 'responsible_user_id'],
+            [
+                'project' => self::PROJECT_FIELD_NAME,
+                'city' => self::CITY_FIELD_NAME,
+                'vacancy' => self::VACANCY_FIELD_NAME,
+                self::FIFTH_SHIFT_FIELD_NAME,
+            ],
+            true,
+        );
 
         return implode(':', [
             'amo_manager_pipeline_stats',
@@ -3478,7 +3651,7 @@ class AmoTaskStatisticsService
 
     private function managerPipelineAvitoCabinetCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion($account, [], ['status_id', 'tags']);
 
         return implode(':', [
             'amo_manager_pipeline_avito_cabinet',
@@ -3491,7 +3664,18 @@ class AmoTaskStatisticsService
 
     private function managerLeadDistributionCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            $config,
+            ['status_id'],
+            [
+                'manager' => self::MANAGER_FIELD_NAME,
+                'project' => self::PROJECT_FIELD_NAME,
+                'city' => self::CITY_FIELD_NAME,
+                'vacancy' => self::VACANCY_FIELD_NAME,
+                ...(data_get($config, 'use_custom_date_fields') ? ['transfer_date_field_id' => self::TRANSFER_DATE_FIELD_ID] : []),
+            ],
+        );
 
         return implode(':', [
             'amo_manager_lead_distribution',
@@ -3513,7 +3697,16 @@ class AmoTaskStatisticsService
 
     private function recruiterLeadDistributionCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            $config,
+            data_get($config, 'use_custom_date_fields') ? ['name'] : [],
+            [
+                'recruiter' => self::RECRUITER_FIELD_NAME,
+                'manager' => self::MANAGER_FIELD_NAME,
+                ...(data_get($config, 'use_custom_date_fields') ? ['taken_to_work_field_id' => self::TAKEN_TO_WORK_FIELD_ID, 'transfer_date_field_id' => self::TRANSFER_DATE_FIELD_ID] : []),
+            ],
+        );
 
         return implode(':', [
             'amo_recruiter_lead_distribution',
@@ -3531,7 +3724,19 @@ class AmoTaskStatisticsService
 
     private function recruiterTeamCityBreakdownCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config, string $timezone = 'UTC'): string
     {
-        $version = $this->dashboardCacheVersion($account, 'leads');
+        $version = $this->leadReportCacheVersion(
+            $account,
+            $config,
+            [],
+            [
+                'recruiter' => self::RECRUITER_FIELD_NAME,
+                'manager' => self::MANAGER_FIELD_NAME,
+                'team' => self::TEAM_FIELD_NAME,
+                'city' => self::CITY_FIELD_NAME,
+                'source' => self::SOURCE_FIELD_NAME,
+                ...(data_get($config, 'use_custom_date_fields') ? ['transfer_date_field_id' => self::TRANSFER_DATE_FIELD_ID] : []),
+            ],
+        );
 
         return implode(':', [
             'amo_recruiter_team_city_breakdown',

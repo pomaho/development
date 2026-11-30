@@ -1926,8 +1926,9 @@ class AmoServicesTest extends TestCase
     {
         $account = $this->accountWithToken($this->longLivedJwt());
         $statistics = Mockery::mock(AmoTaskStatisticsService::class);
-        $statistics->shouldReceive('refreshDashboardCacheVersion')->once()
-            ->with(Mockery::on(fn (AmoAccount $passed): bool => $passed->id === $account->id), 'leads');
+        $statistics->shouldReceive('refreshLeadCacheVersion')->once()
+            ->with(Mockery::on(fn (AmoAccount $passed): bool => $passed->id === $account->id), null,
+                Mockery::on(fn (CrmEntitySnapshot $passed): bool => $passed->external_id === '100' && $passed->name === 'Updated lead'));
         $this->app->instance(AmoTaskStatisticsService::class, $statistics);
         $event = AmoWebhookEvent::query()->create([
             'amo_account_id' => $account->id,

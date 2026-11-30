@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Models\AmoAccount;
+use App\Models\CrmEntitySnapshot;
 use App\Services\Amo\Analytics\AmoTaskStatisticsService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -106,6 +107,76 @@ class AmoReportCacheInvalidationTest extends TestCase
         $after = $this->reportKeys($service, $account)['tasks'];
         $this->assertNotSame($before, $after);
         $this->assertFalse(Cache::has($after));
+    }
+
+    #[DataProvider('leadChanges')]
+    public function test_lead_changes_only_invalidate_reports_reading_the_changed_data(array $changes, array $invalidated, int $pipelineId = 10): void
+    {
+        $account = new AmoAccount();
+        $account->id = 2;
+        $other = new AmoAccount();
+        $other->id = 3;
+        $service = new AmoTaskStatisticsService();
+        $before = new CrmEntitySnapshot([
+            'pipeline_id' => $pipelineId, 'status_id' => 142, 'responsible_user_id' => 30,
+            'name' => 'Lead', 'entity_created_at' => '2026-11-05 12:00:00',
+            'custom_fields_values' => [], 'embedded' => ['tags' => []],
+        ]);
+        $after = clone $before;
+        $after->fill($changes);
+        $keys = $this->reportKeys($service, $account);
+        $otherKeys = $this->reportKeys($service, $other);
+        foreach ($keys as $name => $key) {
+            Cache::put($key, ['report' => $name], 600);
+        }
+
+        $service->refreshLeadCacheVersion($account, $before, $after);
+
+        foreach ($this->reportKeys($service, $account) as $name => $key) {
+            if (in_array($name, $invalidated, true)) {
+                $this->assertNotSame($keys[$name], $key, $name);
+                $this->assertFalse(Cache::has($key), $name);
+            } else {
+                $this->assertSame($keys[$name], $key, $name);
+                $this->assertSame(['report' => $name], Cache::get($key), $name);
+            }
+        }
+        $this->assertSame($otherKeys, $this->reportKeys($service, $other));
+    }
+
+    public static function leadChanges(): array
+    {
+        return [
+            'service timestamps and unrelated raw data' => [['entity_updated_at' => '2026-11-27 12:00:00', 'raw' => ['price' => 100]], []],
+            'contacts do not affect report' => [['embedded' => ['contacts' => [['id' => 100]], 'tags' => []]], []],
+            'tags affect cabinet reports' => [['embedded' => ['tags' => [['name' => 'Берем Всех']]]], ['avito', 'manager_avito']],
+            'responsible affects manager statistics' => [['responsible_user_id' => 31], ['manager_stats']],
+            'status keeps recruiter, team and project caches' => [['status_id' => 143], ['managers', 'schedule', 'avito', 'shifts', 'funnel', 'loss_reasons', 'manager_funnel', 'manager_stats', 'manager_avito', 'manager_loss_reasons']],
+            'reason affects rejection reports' => [['custom_fields_values' => [['field_id' => 900, 'field_name' => 'Причины отказа', 'values' => [['value' => 'Другое']]]]], ['loss_reasons', 'manager_loss_reasons']],
+            'unknown field preserves all reports' => [['custom_fields_values' => [['field_id' => 901, 'field_name' => 'Комментарий', 'values' => [['value' => 'Text']]]]], []],
+            'configured recruiter field' => [['custom_fields_values' => [['field_id' => 777, 'field_name' => 'Рекрутер', 'values' => [['enum_id' => 1, 'value' => 'Рекрутер 1']]]]], ['recruiters', 'teams', 'projects', 'schedule', 'shifts']],
+            'lead name appears in missing dates and shifts' => [['name' => 'Renamed'], ['recruiters', 'shifts']],
+            'another pipeline preserves filtered reports' => [['custom_fields_values' => [['field_id' => 777, 'field_name' => 'Рекрутер', 'values' => [['value' => 'Рекрутер 2']]]]], ['shifts'], 20],
+        ];
+    }
+
+    public function test_reordering_fields_and_tag_ids_preserves_cached_reports(): void
+    {
+        $account = new AmoAccount();
+        $account->id = 2;
+        $service = new AmoTaskStatisticsService();
+        $before = new CrmEntitySnapshot(['custom_fields_values' => [
+            ['field_id' => 777, 'field_name' => 'Рекрутер', 'values' => [['value' => 'А']]],
+            ['field_id' => 778, 'field_name' => 'Менеджер', 'values' => [['value' => 'Б']]],
+        ], 'embedded' => ['tags' => [['id' => 1, 'name' => 'Берем Всех']]]]);
+        $after = clone $before;
+        $after->custom_fields_values = array_reverse($before->custom_fields_values);
+        $after->embedded = ['tags' => [['id' => 2, 'name' => 'Берем Всех']]];
+        $keys = $this->reportKeys($service, $account);
+
+        $service->refreshLeadCacheVersion($account, $before, $after);
+
+        $this->assertSame($keys, $this->reportKeys($service, $account));
     }
 
     private function reportKeys(AmoTaskStatisticsService $service, AmoAccount $account): array

@@ -272,7 +272,20 @@ The application should keep four separate data layers:
 
 `AmoTaskStatisticsService` versions report caches separately for tasks, leads, and lead-status history. Task reports depend on `tasks`; recruiting and lead reports depend on `leads`; stage funnels and manager pipeline statistics depend on both `leads` and `events`. The lead-status watermark depends only on `events`. Every key also includes the account's global version so a full refresh after structure or settings changes still invalidates all reports.
 
-Webhooks (including deletes) and entity syncs invalidate the affected entity version after saving data. Open-task refreshes invalidate task reports, while standalone lead-status event syncs invalidate history-dependent reports. Cache lifetimes stay at 10 minutes for reports and one day for the history watermark; scoped invalidation adds no freshness delay. A lead update still invalidates all lead-based blocks, since per-field and per-pipeline invalidation is not part of this split.
+Lead updates through webhooks and incremental sync compare the stored snapshot with the fetched entity. Each report key includes versions of the columns and custom fields it reads (by configured field ID or field name). Reports filtered by the widget's pipeline use versions scoped to that pipeline; reports with their own fixed pipeline selection conservatively use account-wide field versions. Moving a lead invalidates dependencies in both its old and new pipelines.
+
+| Changed lead data | Reports invalidated |
+| --- | --- |
+| Service timestamps, price, contacts, unrelated raw data | None of the task/recruiting reports |
+| Tag names | Avito cabinet summaries |
+| Responsible user | Manager pipeline statistics |
+| Rejection reason | Rejection summaries |
+| Status | Status-dependent summaries and funnels; recruiter distribution, team/city and project breakdowns stay cached |
+| Custom field | Only summaries reading that field, including location drill-downs and configured date fields |
+
+Snapshot comparison, saving and version writes run inside a transaction with a row lock, so concurrent lead updates compare against the last stored state. JSON object-key order is ignored when comparing custom fields (MySQL reorders these keys); value types and value-list order remain significant. Repeated notifications with unchanged report inputs preserve existing cache keys and expiration times. Creating or deleting a lead, explicit lead refreshes, and full structure/settings refreshes retain the broader version reset.
+
+Open-task refreshes invalidate task reports, while standalone lead-status event syncs invalidate history-dependent reports. Cache lifetimes stay at 10 minutes for reports and one day for the history watermark; field-level invalidation adds no freshness delay or database migrations. `AmoReportCacheInvalidationTest` checks cache preservation, while `AmoLeadReportCacheTest` compares the results after webhook/incremental-sync updates against a full recalculation in both date modes.
 
 The current `crm_entity_snapshots` table is acceptable for MVP and flexible sync workflows. If entity volume grows, split high-volume entities into dedicated tables:
 

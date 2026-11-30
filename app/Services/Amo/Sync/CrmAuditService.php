@@ -11,6 +11,7 @@ use App\Services\Amo\Analytics\AmoTaskStatisticsService;
 use App\Services\Amo\Client\AmoFallbackHttpClient;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
@@ -302,27 +303,34 @@ class CrmAuditService
 
             $nameValue = $entity['name'] ?? $entity['text'] ?? $entity['type'] ?? null;
 
-            CrmEntitySnapshot::query()->updateOrCreate(
-                ['amo_account_id' => $account->id, 'entity_type' => $entityType, 'external_id' => (string) ($entity['id'] ?? md5(json_encode($entity)))],
-                [
-                    // ?: would treat a legitimate "0" name/text/type as falsy and null it out.
-                    'name' => $nameValue !== null ? mb_substr((string) $nameValue, 0, 255) : null,
-                    'pipeline_id' => $entity['pipeline_id'] ?? null,
-                    'status_id' => $entity['status_id'] ?? null,
-                    'responsible_user_id' => $entity['responsible_user_id'] ?? null,
-                    'entity_created_at' => $this->timestamp($entity['created_at'] ?? null),
-                    'entity_updated_at' => $this->timestamp($entity['updated_at'] ?? null),
-                    'entity_closed_at' => $this->timestamp($entity['closed_at'] ?? null),
-                    'custom_fields_values' => $entity['custom_fields_values'] ?? null,
-                    'embedded' => $entity['_embedded'] ?? null,
-                    'raw' => $entity,
-                    'synced_at' => $syncedAt,
-                ]
-            );
+            $identity = ['amo_account_id' => $account->id, 'entity_type' => $entityType, 'external_id' => (string) ($entity['id'] ?? md5(json_encode($entity)))];
+            $values = [
+                // ?: would treat a legitimate "0" name/text/type as falsy and null it out.
+                'name' => $nameValue !== null ? mb_substr((string) $nameValue, 0, 255) : null,
+                'pipeline_id' => $entity['pipeline_id'] ?? null,
+                'status_id' => $entity['status_id'] ?? null,
+                'responsible_user_id' => $entity['responsible_user_id'] ?? null,
+                'entity_created_at' => $this->timestamp($entity['created_at'] ?? null),
+                'entity_updated_at' => $this->timestamp($entity['updated_at'] ?? null),
+                'entity_closed_at' => $this->timestamp($entity['closed_at'] ?? null),
+                'custom_fields_values' => $entity['custom_fields_values'] ?? null,
+                'embedded' => $entity['_embedded'] ?? null,
+                'raw' => $entity,
+                'synced_at' => $syncedAt,
+            ];
+            if ($entityType === 'leads') {
+                DB::transaction(function () use ($account, $identity, $values): void {
+                    $before = CrmEntitySnapshot::query()->where($identity)->lockForUpdate()->first();
+                    $after = CrmEntitySnapshot::query()->updateOrCreate($identity, $values);
+                    app(AmoTaskStatisticsService::class)->refreshLeadCacheVersion($account, $before, $after);
+                });
+            } else {
+                CrmEntitySnapshot::query()->updateOrCreate($identity, $values);
+            }
             $count++;
         });
 
-        if ($count > 0 && in_array($entityType, ['leads', 'tasks', 'events'], true)) {
+        if ($count > 0 && in_array($entityType, ['tasks', 'events'], true)) {
             app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($account, $entityType);
         }
 

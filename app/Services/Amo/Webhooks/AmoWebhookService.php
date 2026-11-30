@@ -10,6 +10,7 @@ use App\Models\CrmEntitySnapshot;
 use App\Services\Amo\Analytics\AmoTaskStatisticsService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 class AmoWebhookService
@@ -126,13 +127,25 @@ class AmoWebhookService
         }
 
         $entity = $this->fetchEntity($event->account, $event->entity_type, $event->entity_id);
-        $this->saveEntitySnapshot($event->account, $event->entity_type, $entity);
+        if ($event->entity_type === 'leads') {
+            DB::transaction(function () use ($event, $entity): void {
+                $before = CrmEntitySnapshot::query()
+                    ->where('amo_account_id', $event->amo_account_id)
+                    ->where('entity_type', 'leads')
+                    ->where('external_id', $event->entity_id)
+                    ->lockForUpdate()->first();
+                $after = $this->saveEntitySnapshot($event->account, 'leads', $entity);
+                app(AmoTaskStatisticsService::class)->refreshLeadCacheVersion($event->account, $before, $after);
+            });
+        } else {
+            $this->saveEntitySnapshot($event->account, $event->entity_type, $entity);
+        }
 
         if ($event->entity_type === 'tasks') {
             $this->syncTaskEvents($event->account, $event->entity_id);
         }
 
-        if (in_array($event->entity_type, ['leads', 'tasks'], true)) {
+        if ($event->entity_type === 'tasks') {
             app(AmoTaskStatisticsService::class)->refreshDashboardCacheVersion($event->account, $event->entity_type);
         }
 
@@ -289,9 +302,9 @@ class AmoWebhookService
         }
     }
 
-    private function saveEntitySnapshot(AmoAccount $account, string $entityType, array $entity): void
+    private function saveEntitySnapshot(AmoAccount $account, string $entityType, array $entity): CrmEntitySnapshot
     {
-        CrmEntitySnapshot::query()->updateOrCreate(
+        return CrmEntitySnapshot::query()->updateOrCreate(
             ['amo_account_id' => $account->id, 'entity_type' => $entityType, 'external_id' => (string) ($entity['id'] ?? md5(json_encode($entity)))],
             [
                 'name' => $this->previewText($entity['name'] ?? $entity['text'] ?? $entity['type'] ?? null),
