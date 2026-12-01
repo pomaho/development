@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { router, usePage } from '@inertiajs/react';
 import {
     ArrowRightLeft,
     CalendarDays,
@@ -315,6 +316,15 @@ const reportTabs = [
 
 type ReportTab = typeof reportTabs[number]['id'];
 
+type ReportRequestCache = Map<string, Promise<unknown>>;
+const ReportRequestCacheContext = createContext<ReportRequestCache | undefined>(undefined);
+
+function ReportDataLayout({ links, period, children }: Props & { children: ReactNode }) {
+    const scope = links.self + JSON.stringify([period.from, period.to]);
+    const cache = useMemo<ReportRequestCache>(() => new Map(), [scope]);
+    return <ReportRequestCacheContext.Provider value={cache}>{children}</ReportRequestCacheContext.Provider>;
+}
+
 const chartColors = ['#7C3AED', '#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#EC4899', '#64748B'];
 
 const progressWidth = (value: number) => `${Math.min(Math.max(value, 0), 100)}%`;
@@ -375,24 +385,46 @@ async function apiFetch<T>(url: string, params: Record<string, string>, signal: 
     return json.data as T;
 }
 
-function useApiData<T>(url: string, params: Record<string, string>, enabled = true): LoadState<T> {
+function useApiData<T>(url: string, params: Record<string, string>, enabled = true, cache?: ReportRequestCache): LoadState<T> {
     const key = url + JSON.stringify(params);
     const [result, setResult] = useState<{ key: string; state: LoadState<T> }>(() => ({ key, state: { status: 'loading' } }));
     useEffect(() => {
         if (!enabled) return;
         setResult({ key, state: { status: 'loading' } });
         const controller = new AbortController();
-        apiFetch<T>(url, params, controller.signal)
-            .then((data) => { if (!controller.signal.aborted) setResult({ key, state: { status: 'ok', data } }); })
-            .catch((err: unknown) => { if (!controller.signal.aborted) setResult({ key, state: { status: 'error', message: String(err) } }); });
-        return () => controller.abort();
+        let cancelled = false;
+        let request = cache?.get(key);
+        if (!request) {
+            request = apiFetch<T>(url, params, controller.signal);
+            cache?.set(key, request);
+        }
+        request
+            .then((data) => { if (!cancelled) setResult({ key, state: { status: 'ok', data: data as T } }); })
+            .catch((err: unknown) => { if (!cancelled) setResult({ key, state: { status: 'error', message: String(err) } }); });
+        return () => {
+            cancelled = true;
+            if (!cache) controller.abort();
+        };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key, enabled]);
+    }, [key, enabled, cache]);
     return result.key === key ? result.state : { status: 'loading' };
 }
 
+function useReportData<T>(url: string, params: Record<string, string>, enabled: boolean): LoadState<T> {
+    const cache = useContext(ReportRequestCacheContext);
+    return useApiData<T>(url, params, enabled, cache);
+}
+
 export default function TaskOverdueDashboardV2({ account, period, links }: Props) {
-    const [activeTab, setActiveTab] = useState<ReportTab>('recruiters');
+    const { url: pageUrl } = usePage();
+    const selectedTab = new URL(pageUrl, 'http://localhost').searchParams.get('tab');
+    const activeTab = reportTabs.find((tab) => tab.id === selectedTab)?.id ?? 'recruiters';
+    const setActiveTab = (tab: ReportTab) => {
+        if (tab === activeTab) return;
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', tab);
+        router.push({ url: url.pathname + url.search + url.hash, preserveState: true, preserveScroll: true });
+    };
     const debugIframe = useMemo(() => {
         if (typeof window === 'undefined') return false;
         return new URLSearchParams(window.location.search).get('debug_iframe') === '1';
@@ -422,16 +454,16 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
 
     // Keep visited tabs enabled so switching away does not cancel or repeat their requests.
     const isTabEnabled = (tab: ReportTab) => activeTab === tab || (visitedTabs.key === periodKey && visitedTabs.tabs.includes(tab));
-    const recruiterLeadsState = useApiData<RecruiterLeads>(links.recruiterLeads, periodParams, isTabEnabled('recruiters'));
-    const breakdownState = useApiData<RecruiterTeamCityBreakdown>(links.recruiterTeamCityBreakdown, periodParams, isTabEnabled('recruiters'));
-    const taskStatsState = useApiData<TaskStatisticsGroup[]>(links.taskStatistics, periodParams, isTabEnabled('tasks'));
-    const projectCityVacancyState = useApiData<ProjectCityVacancyBreakdown>(links.projectCityVacancy, periodParams, isTabEnabled('projects'));
-    const scheduleState = useApiData<RecruiterScheduleBreakdown>(links.recruiterSchedule, periodParams, isTabEnabled('recruiters'));
-    const managerLeadsState = useApiData<ManagerLeadDistribution>(links.managerLeads, periodParams, isTabEnabled('managers'));
-    const avitoCabinetState = useApiData<AvitoCabinetBreakdown>(links.avitoCabinetBreakdown, periodParams, isTabEnabled('sources'));
-    const shiftDateLeadsState = useApiData<ShiftDateLeadsData>(links.shiftDateLeads, periodParams, isTabEnabled('projects'));
-    const massRecruitmentFunnelState = useApiData<MassRecruitmentFunnelData>(links.massRecruitmentFunnel, periodParams, isTabEnabled('sources'));
-    const massRecruitmentLossReasonsState = useApiData<MassRecruitmentLossReasonsData>(links.massRecruitmentLossReasons, periodParams, isTabEnabled('sources'));
+    const recruiterLeadsState = useReportData<RecruiterLeads>(links.recruiterLeads, periodParams, isTabEnabled('recruiters'));
+    const breakdownState = useReportData<RecruiterTeamCityBreakdown>(links.recruiterTeamCityBreakdown, periodParams, isTabEnabled('recruiters'));
+    const taskStatsState = useReportData<TaskStatisticsGroup[]>(links.taskStatistics, periodParams, isTabEnabled('tasks'));
+    const projectCityVacancyState = useReportData<ProjectCityVacancyBreakdown>(links.projectCityVacancy, periodParams, isTabEnabled('projects'));
+    const scheduleState = useReportData<RecruiterScheduleBreakdown>(links.recruiterSchedule, periodParams, isTabEnabled('recruiters'));
+    const managerLeadsState = useReportData<ManagerLeadDistribution>(links.managerLeads, periodParams, isTabEnabled('managers'));
+    const avitoCabinetState = useReportData<AvitoCabinetBreakdown>(links.avitoCabinetBreakdown, periodParams, isTabEnabled('sources'));
+    const shiftDateLeadsState = useReportData<ShiftDateLeadsData>(links.shiftDateLeads, periodParams, isTabEnabled('projects'));
+    const massRecruitmentFunnelState = useReportData<MassRecruitmentFunnelData>(links.massRecruitmentFunnel, periodParams, isTabEnabled('sources'));
+    const massRecruitmentLossReasonsState = useReportData<MassRecruitmentLossReasonsData>(links.massRecruitmentLossReasons, periodParams, isTabEnabled('sources'));
 
     useEffect(() => {
         if (!debugIframe || typeof window === 'undefined') return;
@@ -471,6 +503,7 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
                         </div>
 
                         <form className="rounded-xl bg-white/5 p-4 ring-1 ring-white/10" method="get" action={links.self}>
+                            <input type="hidden" name="tab" value={activeTab} />
                             {debugIframe ? <input type="hidden" name="debug_iframe" value="1" /> : null}
                             {preservedIframeParams.map(([key, value], index) => (
                                 <input key={`${key}-${index}`} type="hidden" name={key} value={value} />
@@ -571,6 +604,9 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
         </div>
     );
 }
+
+// The persistent layout retains report requests when Inertia remounts a history entry.
+TaskOverdueDashboardV2.layout = [ReportDataLayout];
 
 function ShiftDateLeadsSection({ state, baseDomain }: { state: LoadState<ShiftDateLeadsData>; baseDomain: string }) {
     if (state.status === 'loading') return <SectionSkeleton rows={4} />;

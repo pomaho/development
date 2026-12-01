@@ -163,6 +163,10 @@ Future reports:
 
 Principle: reports should be built from local database snapshots and projections, not directly from amoCRM API on each page load.
 
+The Anyservice `/widgets/amo/{publicKey}/task-overdue-dashboard-v2` page groups existing sections into five tabs: recruiters, managers, tasks, projects/shifts, and sources/funnel. The `tab` query parameter selects a group; an absent or unknown value opens recruiters. Date submission preserves the selected tab and existing iframe parameters. Excel export still includes the whole report.
+
+Only visited groups request data (3 initial API requests for recruiters instead of all 10). Responses and in-flight promises remain in an in-memory cache inside the page's persistent Inertia layout, scoped to the widget URL and date range. Inertia 3 remounts page components on browser history navigation, so page-local state alone cannot preserve responses for Back/Forward. Leaving the report, changing the period/account, or reloading resets this cache. Drill-down requests remain uncached and run when their modal opens; switching tabs unmounts the modal. This changes neither report calculations nor server cache invalidation and does not shorten an individual cold SQL calculation.
+
 ### Integrations
 
 Purpose: installable account features and amoCRM dashboard widgets.
