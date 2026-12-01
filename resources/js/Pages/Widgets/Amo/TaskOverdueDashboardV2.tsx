@@ -305,6 +305,16 @@ type SourceBreakdownRow = {
 
 type LoadState<T> = { status: 'loading' } | { status: 'ok'; data: T } | { status: 'error'; message: string };
 
+const reportTabs = [
+    { id: 'recruiters', label: 'Рекрутеры' },
+    { id: 'managers', label: 'Менеджеры' },
+    { id: 'tasks', label: 'Задачи' },
+    { id: 'projects', label: 'Проекты и смены' },
+    { id: 'sources', label: 'Источники и воронка' },
+] as const;
+
+type ReportTab = typeof reportTabs[number]['id'];
+
 const chartColors = ['#7C3AED', '#4F46E5', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#EC4899', '#64748B'];
 
 const progressWidth = (value: number) => `${Math.min(Math.max(value, 0), 100)}%`;
@@ -381,6 +391,7 @@ function useApiData<T>(url: string, params: Record<string, string>): LoadState<T
 }
 
 export default function TaskOverdueDashboardV2({ account, period, links }: Props) {
+    const [activeTab, setActiveTab] = useState<ReportTab>('recruiters');
     const debugIframe = useMemo(() => {
         if (typeof window === 'undefined') return false;
         return new URLSearchParams(window.location.search).get('debug_iframe') === '1';
@@ -480,37 +491,69 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
 
                 {debugIframe ? <DebugPanel iframeMessages={iframeMessages} /> : null}
 
-                <RecruiterLeadsSection state={recruiterLeadsState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                <div role="tablist" aria-label="Разделы отчёта" className="flex flex-wrap gap-2 rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200">
+                    {reportTabs.map((tab, index) => (
+                        <button
+                            key={tab.id}
+                            id={`report-tab-${tab.id}`}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTab === tab.id}
+                            aria-controls={`report-panel-${tab.id}`}
+                            tabIndex={activeTab === tab.id ? 0 : -1}
+                            onClick={() => setActiveTab(tab.id)}
+                            onKeyDown={(event) => {
+                                const nextIndex = event.key === 'ArrowRight' ? (index + 1) % reportTabs.length
+                                    : event.key === 'ArrowLeft' ? (index + reportTabs.length - 1) % reportTabs.length
+                                    : event.key === 'Home' ? 0
+                                    : event.key === 'End' ? reportTabs.length - 1
+                                    : null;
+                                if (nextIndex === null) return;
+                                event.preventDefault();
+                                const nextTab = reportTabs[nextIndex].id;
+                                setActiveTab(nextTab);
+                                document.getElementById(`report-tab-${nextTab}`)?.focus();
+                            }}
+                            className={`min-w-0 flex-1 basis-36 rounded-xl px-4 py-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${activeTab === tab.id ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
+                </div>
 
-                <ManagerLeadsSection state={managerLeadsState} leadsUrl={links.managerLeadsList} periodParams={periodParams} baseDomain={account.base_domain} />
-
-                <RecruiterScheduleSection state={scheduleState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
-
-                <RecruiterBreakdownSections
-                    state={breakdownState}
-                    leadsUrl={links.projectCityVacancyLeads}
-                    periodParams={periodParams}
-                    baseDomain={account.base_domain}
-                />
-
-                <ProjectCityVacancySection
-                    state={projectCityVacancyState}
-                    leadsUrl={links.projectCityVacancyLeads}
-                    periodParams={periodParams}
-                    baseDomain={account.base_domain}
-                />
-
-                <RecruiterDetailSection state={breakdownState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
-
-                <TaskStatisticsSection state={taskStatsState} period={period} userOverdueTasksUrl={links.userOverdueTasks} baseDomain={account.base_domain} />
-
-                <AvitoCabinetSection state={avitoCabinetState} leadsUrl={links.avitoCabinetLeads} periodParams={periodParams} baseDomain={account.base_domain} />
-
-                <ShiftDateLeadsSection state={shiftDateLeadsState} baseDomain={account.base_domain} />
-
-                <MassRecruitmentFunnelSection state={massRecruitmentFunnelState} leadsUrl={links.massRecruitmentFunnelLeads} periodParams={periodParams} baseDomain={account.base_domain} />
-
-                <MassRecruitmentLossReasonsSection state={massRecruitmentLossReasonsState} leadsUrl={links.massRecruitmentLossReasonLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                {reportTabs.map((tab) => (
+                    <div
+                        key={tab.id}
+                        id={`report-panel-${tab.id}`}
+                        role="tabpanel"
+                        aria-labelledby={`report-tab-${tab.id}`}
+                        hidden={activeTab !== tab.id}
+                        tabIndex={0}
+                        className="space-y-5 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600"
+                    >
+                        {activeTab === tab.id && tab.id === 'recruiters' ? <>
+                            <RecruiterLeadsSection state={recruiterLeadsState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <RecruiterScheduleSection state={scheduleState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <RecruiterBreakdownSections state={breakdownState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <RecruiterDetailSection state={breakdownState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                        </> : null}
+                        {activeTab === tab.id && tab.id === 'managers' ? (
+                            <ManagerLeadsSection state={managerLeadsState} leadsUrl={links.managerLeadsList} periodParams={periodParams} baseDomain={account.base_domain} />
+                        ) : null}
+                        {activeTab === tab.id && tab.id === 'tasks' ? (
+                            <TaskStatisticsSection state={taskStatsState} period={period} userOverdueTasksUrl={links.userOverdueTasks} baseDomain={account.base_domain} />
+                        ) : null}
+                        {activeTab === tab.id && tab.id === 'projects' ? <>
+                            <ProjectCityVacancySection state={projectCityVacancyState} leadsUrl={links.projectCityVacancyLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <ShiftDateLeadsSection state={shiftDateLeadsState} baseDomain={account.base_domain} />
+                        </> : null}
+                        {activeTab === tab.id && tab.id === 'sources' ? <>
+                            <AvitoCabinetSection state={avitoCabinetState} leadsUrl={links.avitoCabinetLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <MassRecruitmentFunnelSection state={massRecruitmentFunnelState} leadsUrl={links.massRecruitmentFunnelLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                            <MassRecruitmentLossReasonsSection state={massRecruitmentLossReasonsState} leadsUrl={links.massRecruitmentLossReasonLeads} periodParams={periodParams} baseDomain={account.base_domain} />
+                        </> : null}
+                    </div>
+                ))}
 
             </div>
         </div>
