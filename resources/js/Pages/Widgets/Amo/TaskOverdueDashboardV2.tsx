@@ -366,28 +366,29 @@ const sortedBreakdownRows = (rows: Map<string, number>): BreakdownRow[] => (
     Array.from(rows.entries()).map(([name, count]) => ({ name, count })).sort((l, r) => r.count - l.count || l.name.localeCompare(r.name))
 );
 
-async function apiFetch<T>(url: string, params: Record<string, string>): Promise<T> {
+async function apiFetch<T>(url: string, params: Record<string, string>, signal: AbortSignal): Promise<T> {
     const u = new URL(url);
     Object.entries(params).forEach(([k, v]) => u.searchParams.set(k, v));
-    const res = await fetch(u.toString());
+    const res = await fetch(u.toString(), { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.data as T;
 }
 
-function useApiData<T>(url: string, params: Record<string, string>): LoadState<T> {
-    const [state, setState] = useState<LoadState<T>>({ status: 'loading' });
+function useApiData<T>(url: string, params: Record<string, string>, enabled = true): LoadState<T> {
     const key = url + JSON.stringify(params);
+    const [result, setResult] = useState<{ key: string; state: LoadState<T> }>(() => ({ key, state: { status: 'loading' } }));
     useEffect(() => {
-        setState({ status: 'loading' });
-        let cancelled = false;
-        apiFetch<T>(url, params)
-            .then((data) => { if (!cancelled) setState({ status: 'ok', data }); })
-            .catch((err: unknown) => { if (!cancelled) setState({ status: 'error', message: String(err) }); });
-        return () => { cancelled = true; };
+        if (!enabled) return;
+        setResult({ key, state: { status: 'loading' } });
+        const controller = new AbortController();
+        apiFetch<T>(url, params, controller.signal)
+            .then((data) => { if (!controller.signal.aborted) setResult({ key, state: { status: 'ok', data } }); })
+            .catch((err: unknown) => { if (!controller.signal.aborted) setResult({ key, state: { status: 'error', message: String(err) } }); });
+        return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key]);
-    return state;
+    }, [key, enabled]);
+    return result.key === key ? result.state : { status: 'loading' };
 }
 
 export default function TaskOverdueDashboardV2({ account, period, links }: Props) {
@@ -409,17 +410,28 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
         : 'Период выбран вручную';
 
     const periodParams = { from: period.from, to: period.to };
+    const periodKey = links.self + JSON.stringify(periodParams);
+    const [visitedTabs, setVisitedTabs] = useState<{ key: string; tabs: ReportTab[] }>(() => ({ key: periodKey, tabs: [activeTab] }));
 
-    const recruiterLeadsState = useApiData<RecruiterLeads>(links.recruiterLeads, periodParams);
-    const breakdownState = useApiData<RecruiterTeamCityBreakdown>(links.recruiterTeamCityBreakdown, periodParams);
-    const taskStatsState = useApiData<TaskStatisticsGroup[]>(links.taskStatistics, periodParams);
-    const projectCityVacancyState = useApiData<ProjectCityVacancyBreakdown>(links.projectCityVacancy, periodParams);
-    const scheduleState = useApiData<RecruiterScheduleBreakdown>(links.recruiterSchedule, periodParams);
-    const managerLeadsState = useApiData<ManagerLeadDistribution>(links.managerLeads, periodParams);
-    const avitoCabinetState = useApiData<AvitoCabinetBreakdown>(links.avitoCabinetBreakdown, periodParams);
-    const shiftDateLeadsState = useApiData<ShiftDateLeadsData>(links.shiftDateLeads, periodParams);
-    const massRecruitmentFunnelState = useApiData<MassRecruitmentFunnelData>(links.massRecruitmentFunnel, periodParams);
-    const massRecruitmentLossReasonsState = useApiData<MassRecruitmentLossReasonsData>(links.massRecruitmentLossReasons, periodParams);
+    useEffect(() => {
+        setVisitedTabs((visited) => {
+            if (visited.key !== periodKey) return { key: periodKey, tabs: [activeTab] };
+            return visited.tabs.includes(activeTab) ? visited : { ...visited, tabs: [...visited.tabs, activeTab] };
+        });
+    }, [periodKey, activeTab]);
+
+    // Keep visited tabs enabled so switching away does not cancel or repeat their requests.
+    const isTabEnabled = (tab: ReportTab) => activeTab === tab || (visitedTabs.key === periodKey && visitedTabs.tabs.includes(tab));
+    const recruiterLeadsState = useApiData<RecruiterLeads>(links.recruiterLeads, periodParams, isTabEnabled('recruiters'));
+    const breakdownState = useApiData<RecruiterTeamCityBreakdown>(links.recruiterTeamCityBreakdown, periodParams, isTabEnabled('recruiters'));
+    const taskStatsState = useApiData<TaskStatisticsGroup[]>(links.taskStatistics, periodParams, isTabEnabled('tasks'));
+    const projectCityVacancyState = useApiData<ProjectCityVacancyBreakdown>(links.projectCityVacancy, periodParams, isTabEnabled('projects'));
+    const scheduleState = useApiData<RecruiterScheduleBreakdown>(links.recruiterSchedule, periodParams, isTabEnabled('recruiters'));
+    const managerLeadsState = useApiData<ManagerLeadDistribution>(links.managerLeads, periodParams, isTabEnabled('managers'));
+    const avitoCabinetState = useApiData<AvitoCabinetBreakdown>(links.avitoCabinetBreakdown, periodParams, isTabEnabled('sources'));
+    const shiftDateLeadsState = useApiData<ShiftDateLeadsData>(links.shiftDateLeads, periodParams, isTabEnabled('projects'));
+    const massRecruitmentFunnelState = useApiData<MassRecruitmentFunnelData>(links.massRecruitmentFunnel, periodParams, isTabEnabled('sources'));
+    const massRecruitmentLossReasonsState = useApiData<MassRecruitmentLossReasonsData>(links.massRecruitmentLossReasons, periodParams, isTabEnabled('sources'));
 
     useEffect(() => {
         if (!debugIframe || typeof window === 'undefined') return;
