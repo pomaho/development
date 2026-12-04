@@ -59,6 +59,96 @@ class WidgetExcelExportService
         ]);
     }
 
+    /** Build the selected tab from the exact API responses already displayed by the browser. */
+    public function exportTab(string $filename, string $tab, array $data): StreamedResponse
+    {
+        $spreadsheet = new Spreadsheet();
+        $spreadsheet->removeSheetByIndex(0);
+        // Submitted text stays text, including strings beginning with '='; JSON numbers stay numeric.
+        $spreadsheet->setValueBinder((new \PhpOffice\PhpSpreadsheet\Cell\StringValueBinder())
+            ->setNumericConversion(false)->setNullConversion(false)->setBooleanConversion(false));
+
+        switch ($tab) {
+            case 'recruiters':
+                $leads = $data['recruiterLeads'];
+                $leads['total_leads_count'] = $leads['assigned_leads_count'];
+                $this->recruiterLeadsSheet($spreadsheet, $leads);
+                $this->flatReportSheet($spreadsheet, [
+                    'title' => 'Встал в график',
+                    'columns' => ['name' => 'Рекрутер', 'schedule_count' => 'Встал в график'],
+                    'rows' => $data['recruiterSchedule']['recruiters'],
+                    'totals' => true,
+                ]);
+                $teams = [];
+                $cities = [];
+                $breakdown = $data['recruiterTeamCityBreakdown'];
+                foreach ($breakdown['recruiters'] as $recruiter) {
+                    foreach ($recruiter['teams'] as $team) {
+                        $teams[$team['name']] = ($teams[$team['name']] ?? 0) + $team['total_leads_count'];
+                        foreach ($team['cities'] as $city) {
+                            $cities[$city['name']] = ($cities[$city['name']] ?? 0) + $city['leads_count'];
+                        }
+                    }
+                }
+                arsort($teams);
+                arsort($cities);
+                if ($breakdown['without_team_count'] > 0) {
+                    $teams['—'] = $breakdown['without_team_count'];
+                }
+                foreach (['По командам' => $teams, 'По городам' => $cities] as $title => $counts) {
+                    $this->flatReportSheet($spreadsheet, [
+                        'title' => $title,
+                        'columns' => ['name' => $title === 'По командам' ? 'Команда' : 'Город', 'count' => 'Передано менеджерам'],
+                        'rows' => array_map(fn ($name, $count) => ['name' => $name, 'count' => $count], array_keys($counts), array_values($counts)),
+                        'totals' => true,
+                    ]);
+                }
+                $this->sourceBreakdownSheet($spreadsheet, $breakdown);
+                $this->teamCitySheet($spreadsheet, $breakdown);
+                break;
+            case 'managers':
+                $this->managerLeadsSheet($spreadsheet, $data['managerLeads']);
+                $this->managerProjectCityVacancySheet($spreadsheet, $data['managerLeads']);
+                break;
+            case 'tasks':
+                $this->taskStatisticsSheet($spreadsheet, $data['taskStatistics']);
+                break;
+            case 'projects':
+                $this->projectCityVacancySheet($spreadsheet, $data['projectCityVacancy']);
+                $this->flatReportSheet($spreadsheet, [
+                    'title' => 'Вышедшие в смену',
+                    'columns' => ['name' => 'Сделка', 'shift_date' => 'Дата смены', 'city' => 'Город', 'team' => 'Команда', 'manager' => 'Менеджер', 'recruiter' => 'Рекрутер'],
+                    'rows' => $data['shiftDateLeads']['leads'],
+                ]);
+                break;
+            case 'sources':
+                $this->flatReportSheet($spreadsheet, [
+                    'title' => 'Кабинеты Авито',
+                    'columns' => ['name' => 'Кабинет Авито', 'total_count' => 'Лидов', 'success_count' => 'Встал в график'],
+                    'rows' => $data['avitoCabinetBreakdown']['cabinets'],
+                    'totals' => true,
+                ]);
+                $this->flatReportSheet($spreadsheet, [
+                    'title' => 'Воронка Массовый подбор',
+                    'columns' => ['name' => 'Этап', 'count' => 'Сделок побывало', 'percent' => 'Доля от всех сделок, %', 'exit_not_realized_count' => 'Ушло в "Закрыто и не реализовано"', 'exit_not_realized_percent' => 'Доля от всех сделок, %'],
+                    'rows' => $data['massRecruitmentFunnel']['rows'],
+                ]);
+                foreach (self::lossReasonSheets($data['massRecruitmentLossReasons'], 'Причины отказа Массовый подбор') as $report) {
+                    $this->flatReportSheet($spreadsheet, $report);
+                }
+                break;
+        }
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return response()->streamDownload(function () use ($spreadsheet): void {
+            try {
+                (new Xlsx($spreadsheet))->save('php://output');
+            } finally {
+                $spreadsheet->disconnectWorksheets();
+            }
+        }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+    }
+
     private function recruiterLeadsSheet(Spreadsheet $spreadsheet, array $data): void
     {
         $sheet = $spreadsheet->createSheet();

@@ -2,7 +2,13 @@
 
 use App\Http\Controllers\Api\Internal\AmoAccountApiController;
 use App\Http\Controllers\Api\Internal\DashboardApiController;
+use App\Http\Controllers\Widget\AmoTaskOverdueDashboardController;
 use Illuminate\Support\Facades\Route;
+
+// A public widget export uses its installation key, without third-party session cookies.
+Route::post('/widgets/amo/{publicKey}/task-overdue-dashboard-v2/export', [AmoTaskOverdueDashboardController::class, 'exportV2Tab'])
+    ->middleware('amo-widget-frame-policy')
+    ->name('api.widgets.amo.task-overdue-dashboard-v2.export-tab');
 
 Route::get('/health', fn () => response()->json(['status' => 'ok']));
 

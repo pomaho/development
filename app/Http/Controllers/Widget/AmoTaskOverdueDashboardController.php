@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Widget;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ExportWidgetTabRequest;
 use App\Models\AmoAccount;
 use App\Models\AmoAccountDashboardWidget;
 use App\Services\Amo\Analytics\AmoTaskStatisticsService;
@@ -572,6 +573,20 @@ class AmoTaskOverdueDashboardController extends Controller
         return response()->json([
             'tasks' => $statisticsService->userOverdueTasks($installation->account, $userId, $from, $to),
         ]);
+    }
+
+    public function exportV2Tab(ExportWidgetTabRequest $request, string $publicKey, WidgetExcelExportService $excelExport): StreamedResponse
+    {
+        $this->installation($publicKey, 'task_overdue_dashboard_v2');
+        $snapshot = $request->validated();
+        $from = Carbon::createFromFormat('Y-m-d', $snapshot['from']);
+        $to = Carbon::createFromFormat('Y-m-d', $snapshot['to']);
+
+        return $excelExport->exportTab(
+            "otchet-{$snapshot['tab']}-{$from->format('d.m.Y')}-{$to->format('d.m.Y')}.xlsx",
+            $snapshot['tab'],
+            $snapshot['data'],
+        );
     }
 
     public function exportV2(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService, WidgetExcelExportService $excelExport): StreamedResponse

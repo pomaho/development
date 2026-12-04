@@ -1,0 +1,12 @@
+{
+  "recruiterLeads": {"assigned_leads_count":7,"total_leads_count":99,"transferred_to_manager_count":3,"recruiters":[{"name":"Рекрутер тест","leads_count":7,"transferred_to_manager_count":3,"plan_total":10,"plan_completion_percent":70}]},
+  "recruiterSchedule": {"total_count":2,"recruiters":[{"name":"Рекрутер тест","schedule_count":2}]},
+  "recruiterTeamCityBreakdown": {"total_leads_count":3,"without_team_count":1,"source_columns":["Источник тест"],"recruiters":[{"name":"Рекрутер тест","total_leads_count":2,"teams":[{"name":"Команда тест","total_leads_count":2,"cities":[{"name":"Город тест","leads_count":2,"sources":{"Источник тест":2}}]}]}]},
+  "managerLeads": {"total_received_count":5,"total_scheduled_count":2,"project_field_name":"Проект","city_field_name":"Город","vacancy_field_name":"Вакансия","managers":[{"name":"Менеджер тест","received_count":5,"scheduled_count":2,"plan_total":4,"plan_completion_percent":50,"projects":[{"name":"Проект тест","cities":[{"name":"Город тест","vacancies":[{"name":"Вакансия тест","received_count":5,"scheduled_count":2}]}]}]}]},
+  "taskStatistics": [{"group_name":"Группа тест","users":[{"responsible_user_id":101,"responsible_name":"Сотрудник тест","completed_count":8,"completed_overdue_count":2,"open_count":3,"open_overdue_count":1,"overdue_rate":25}]}],
+  "projectCityVacancy": {"source_columns":["Источник тест"],"teams":[],"projects":[{"name":"Проект тест","cities":[{"name":"Город тест","vacancies":[{"name":"Вакансия тест","leads_count":6,"sources":{"Источник тест":6}}]}]}]},
+  "shiftDateLeads": {"leads":[{"name":"Сделка тест","shift_date":"2026-11-15","city":"Город тест","team":"Команда тест","manager":"Менеджер тест","recruiter":"Рекрутер тест"}]},
+  "avitoCabinetBreakdown": {"cabinets":[{"name":"Кабинет тест","total_count":4,"success_count":1}]},
+  "massRecruitmentFunnel": {"rows":[{"name":"Этап тест","count":8,"percent":80,"exit_not_realized_count":2,"exit_not_realized_percent":20}]},
+  "massRecruitmentLossReasons": {"project_field_name":"Проект","city_field_name":"Город","vacancy_field_name":"Вакансия","rows":[{"name":"Причина тест","count":2,"percent":20,"projects":[{"name":"Проект тест","cities":[{"name":"Город тест","vacancies":[{"name":"Вакансия тест","count":2}]}]}]}]}
+}

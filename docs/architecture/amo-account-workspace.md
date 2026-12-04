@@ -167,6 +167,8 @@ The Anyservice `/widgets/amo/{publicKey}/task-overdue-dashboard-v2` page groups 
 
 Only visited groups request data (3 initial API requests for recruiters instead of all 10). Responses and in-flight promises remain in an in-memory cache inside the page's persistent Inertia layout, scoped to the widget URL and date range. Inertia 3 remounts page components on browser history navigation, so page-local state alone cannot preserve responses for Back/Forward. Leaving the report, changing the period/account, or reloading resets this cache. Drill-down requests remain uncached and run when their modal opens; switching tabs unmounts the modal. This changes neither report calculations nor server cache invalidation and does not shorten an individual cold SQL calculation.
 
+`POST /api/widgets/amo/{publicKey}/task-overdue-dashboard-v2/export` assembles an XLSX from a browser snapshot: `{tab, from, to, data}`. `data` contains only the API responses for that tab (3 for recruiters, 1 for managers/tasks, 2 for projects/shifts, 3 for sources/funnel). The server validates the dates, selected group and nested values, checks the enabled widget installation, and calls only the Excel writer. It neither resolves the report calculator nor reads CRM snapshots/cache or stores the submitted data. The stateless API route works in amoCRM iframes without third-party session cookies. Text values are written literally, including a leading `=`, while numeric JSON values stay numeric. The snapshot represents the user's displayed view, not a new authoritative calculation. The legacy GET export remains available for existing links and DEV widgets.
+
 ### Integrations
 
 Purpose: installable account features and amoCRM dashboard widgets.
