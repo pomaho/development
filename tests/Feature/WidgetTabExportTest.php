@@ -86,6 +86,26 @@ class WidgetTabExportTest extends TestCase
         }
     }
 
+    public function test_team_named_dash_does_not_replace_the_without_team_row(): void
+    {
+        $payload = $this->payload('recruiters', ['recruiterLeads', 'recruiterSchedule', 'recruiterTeamCityBreakdown']);
+        $payload['data']['recruiterTeamCityBreakdown']['recruiters'][0]['teams'][0]['name'] = '—';
+        $response = $this->postJson(self::URL, $payload)->assertOk();
+        $file = tempnam(sys_get_temp_dir(), 'widget-synthetic-');
+        try {
+            file_put_contents($file, $response->streamedContent());
+            $workbook = IOFactory::load($file);
+            $sheet = $workbook->getSheetByName('По командам');
+            $this->assertSame('—', $sheet->getCell('A2')->getValue());
+            $this->assertSame(2, $sheet->getCell('B2')->getValue());
+            $this->assertSame('—', $sheet->getCell('A3')->getValue());
+            $this->assertSame(1, $sheet->getCell('B3')->getValue());
+            $workbook->disconnectWorksheets();
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function test_empty_loaded_tab_can_be_exported(): void
     {
         $this->postJson(self::URL, ['tab' => 'tasks', 'from' => '2026-11-01', 'to' => '2026-12-04', 'data' => ['taskStatistics' => []]])->assertOk();

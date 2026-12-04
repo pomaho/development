@@ -92,14 +92,16 @@ class WidgetExcelExportService
                 }
                 arsort($teams);
                 arsort($cities);
+                $rows = fn (array $counts): array => array_map(fn ($name, $count) => ['name' => (string) $name, 'count' => $count], array_keys($counts), array_values($counts));
+                $teamRows = $rows($teams);
                 if ($breakdown['without_team_count'] > 0) {
-                    $teams['—'] = $breakdown['without_team_count'];
+                    $teamRows[] = ['name' => '—', 'count' => $breakdown['without_team_count']];
                 }
-                foreach (['По командам' => $teams, 'По городам' => $cities] as $title => $counts) {
+                foreach (['По командам' => $teamRows, 'По городам' => $rows($cities)] as $title => $reportRows) {
                     $this->flatReportSheet($spreadsheet, [
                         'title' => $title,
                         'columns' => ['name' => $title === 'По командам' ? 'Команда' : 'Город', 'count' => 'Передано менеджерам'],
-                        'rows' => array_map(fn ($name, $count) => ['name' => $name, 'count' => $count], array_keys($counts), array_values($counts)),
+                        'rows' => $reportRows,
                         'totals' => true,
                     ]);
                 }
