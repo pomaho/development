@@ -465,6 +465,54 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
     const massRecruitmentFunnelState = useReportData<MassRecruitmentFunnelData>(links.massRecruitmentFunnel, periodParams, isTabEnabled('sources'));
     const massRecruitmentLossReasonsState = useReportData<MassRecruitmentLossReasonsData>(links.massRecruitmentLossReasons, periodParams, isTabEnabled('sources'));
 
+    const exportData = activeTab === 'recruiters' && recruiterLeadsState.status === 'ok' && scheduleState.status === 'ok' && breakdownState.status === 'ok'
+        ? { recruiterLeads: recruiterLeadsState.data, recruiterSchedule: scheduleState.data, recruiterTeamCityBreakdown: breakdownState.data }
+        : activeTab === 'managers' && managerLeadsState.status === 'ok'
+            ? { managerLeads: managerLeadsState.data }
+            : activeTab === 'tasks' && taskStatsState.status === 'ok'
+                ? { taskStatistics: taskStatsState.data }
+                : activeTab === 'projects' && projectCityVacancyState.status === 'ok' && shiftDateLeadsState.status === 'ok'
+                    ? { projectCityVacancy: projectCityVacancyState.data, shiftDateLeads: shiftDateLeadsState.data }
+                    : activeTab === 'sources' && avitoCabinetState.status === 'ok' && massRecruitmentFunnelState.status === 'ok' && massRecruitmentLossReasonsState.status === 'ok'
+                        ? { avitoCabinetBreakdown: avitoCabinetState.data, massRecruitmentFunnel: massRecruitmentFunnelState.data, massRecruitmentLossReasons: massRecruitmentLossReasonsState.data }
+                        : null;
+    const activeTabLabel = reportTabs.find((tab) => tab.id === activeTab)!.label;
+    const exportKey = periodKey + activeTab;
+    const [exporting, setExporting] = useState(false);
+    const [exportError, setExportError] = useState<{ key: string; message: string } | null>(null);
+
+    const exportTab = async () => {
+        if (exportData === null || exporting) return;
+        setExporting(true);
+        setExportError(null);
+        try {
+            const response = await fetch(links.export, {
+                method: 'POST',
+                credentials: 'omit',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ tab: activeTab, ...periodParams, data: exportData }),
+            });
+            if (!response.ok) throw new Error(`Не удалось подготовить Excel (HTTP ${response.status}). Повторите экспорт.`);
+            if (!response.headers.get('Content-Type')?.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
+                throw new Error('Сервер не вернул Excel-файл. Повторите экспорт.');
+            }
+            const blob = await response.blob();
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            link.download = response.headers.get('Content-Disposition')?.match(/filename="?([^";]+)"?/i)?.[1]
+                ?? `otchet-${activeTab}-${period.from}-${period.to}.xlsx`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch (error) {
+            setExportError({ key: exportKey, message: error instanceof Error ? error.message : 'Не удалось скачать Excel. Повторите экспорт.' });
+        } finally {
+            setExporting(false);
+        }
+    };
+
     useEffect(() => {
         if (!debugIframe || typeof window === 'undefined') return;
         const listener = (event: MessageEvent) => {
@@ -521,14 +569,19 @@ export default function TaskOverdueDashboardV2({ account, period, links }: Props
                                 </button>
                             </div>
                             <div className="mt-3">
-                                <a
-                                    href={`${links.export}?from=${period.from}&to=${period.to}`}
-                                    className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600/20 px-4 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600/30 hover:text-emerald-200"
-                                    download
+                                <button
+                                    type="button"
+                                    onClick={exportTab}
+                                    disabled={exportData === null || exporting}
+                                    aria-label={`Экспорт вкладки «${activeTabLabel}» в Excel`}
+                                    aria-busy={exporting}
+                                    title={exportData === null ? 'Дождитесь загрузки всех блоков вкладки' : `Только вкладка «${activeTabLabel}»`}
+                                    className="inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600/20 px-4 py-2 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600/30 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
                                 >
-                                    <Download className="size-3.5" />
-                                    Экспорт в Excel
-                                </a>
+                                    <Download className="size-3.5 shrink-0" />
+                                    {exporting ? 'Подготавливаем Excel…' : 'Экспорт вкладки в Excel'}
+                                </button>
+                                {exportError?.key === exportKey ? <p role="alert" className="mt-2 text-sm text-red-300">{exportError.message}</p> : null}
                             </div>
                         </form>
                     </div>
