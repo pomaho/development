@@ -246,7 +246,7 @@ class AmoTaskStatisticsService
         $tasks = [];
 
         CrmEntitySnapshot::query()
-            ->select(['id', 'entity_created_at', 'raw', 'name'])
+            ->select(['id', 'entity_created_at', 'raw', 'embedded', 'name'])
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'tasks')
             ->where('responsible_user_id', $userId)
@@ -270,16 +270,13 @@ class AmoTaskStatisticsService
                         continue;
                     }
 
-                    // entity_id/entity_type are top-level fields on the task, not
-                    // nested under _embedded — but AmoWebhookService's generic
-                    // saveEntitySnapshot() (used for real-time task updates) stores
-                    // whatever _embedded actually contains under the `embedded` column,
-                    // which for a task is unrelated data, leaving it NULL here. raw
-                    // (the full untouched API response) has them either way, regardless
-                    // of which sync path last wrote this row.
-                    $leadId = ($raw['entity_type'] ?? null) === 'leads'
-                        ? (int) ($raw['entity_id'] ?? 0) ?: null
-                        : null;
+                    // Webhooks store the relation in raw; scheduled task sync keeps it in embedded.
+                    // Use one complete source: an explicit raw relation may detach or move the task.
+                    $relation = array_key_exists('entity_type', $raw) || array_key_exists('entity_id', $raw)
+                        ? $raw
+                        : ($task->embedded ?? []);
+                    $entityId = (int) ($relation['entity_id'] ?? 0);
+                    $leadId = ($relation['entity_type'] ?? null) === 'leads' && $entityId > 0 ? $entityId : null;
 
                     $tasks[] = [
                         'text' => $raw['text'] ?? $task->name,
@@ -3999,7 +3996,7 @@ class AmoTaskStatisticsService
         $version = $this->dashboardCacheVersion($account, 'tasks');
 
         return implode(':', [
-            'amo_task_user_overdue_tasks',
+            'amo_task_user_overdue_tasks_v2',
             $account->id,
             $userId,
             $version,
