@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
-import { Fragment, useEffect, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
+import { router } from '@inertiajs/react';
 import { ChevronDown, Download, X } from 'lucide-react';
 import {
     AccentSummary, buildUrl, EmptyState, type LoadState, ReportSection,
@@ -125,7 +126,41 @@ type Links = {
     export: string;
 };
 
-type Props = { account: Account; period: Period; links: Links };
+type Team = { id: number; name: string };
+type Props = { account: Account; period: Period; links: Links; teams: Team[]; team: number | null };
+
+type ReportRequestCache = Map<string, Promise<unknown>>;
+const ReportRequestCacheContext = createContext<ReportRequestCache | null>(null);
+
+function ManagerReportLayout({ children }: { children: ReactNode }) {
+    const [cache] = useState<ReportRequestCache>(() => new Map());
+    return <ReportRequestCacheContext.Provider value={cache}>{children}</ReportRequestCacheContext.Provider>;
+}
+
+function useReportData<T>(url: string, params: Record<string, string | undefined>): LoadState<T> {
+    const cache = useContext(ReportRequestCacheContext)!;
+    const key = buildUrl(url, params);
+    const [result, setResult] = useState<{ key: string; state: LoadState<T> }>({ key, state: { status: 'loading' } });
+    useEffect(() => {
+        let cancelled = false;
+        let request = cache.get(key);
+        if (!request) {
+            request = fetch(key).then(async (response) => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return (await response.json()).data;
+            });
+            cache.set(key, request);
+        }
+        request.then((data) => {
+            if (!cancelled) setResult({ key, state: { status: 'loaded', data: data as T } });
+        }).catch((error: unknown) => {
+            cache.delete(key);
+            if (!cancelled) setResult({ key, state: { status: 'error', message: String(error) } });
+        });
+        return () => { cancelled = true; };
+    }, [key, cache]);
+    return result.key === key ? result.state : { status: 'loading' };
+}
 
 function clampPercent(value: number): number {
     return Math.min(Math.max(value, 0), 100);
@@ -738,25 +773,42 @@ function LossReasonsSection({ state, leadsUrl, onOpenLeads }: {
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
-export default function ManagerPipelineDashboard({ account, period, links }: Props) {
+export default function ManagerPipelineDashboard({ account, period, links, teams, team }: Props) {
     const [from, setFrom] = useState(period.from);
     const [to, setTo] = useState(period.to);
-    const [appliedFrom, setAppliedFrom] = useState(period.from);
-    const [appliedTo, setAppliedTo] = useState(period.to);
+    const [leadsFilter, setLeadsFilter] = useState<{ key: string; filter: LeadsFilter } | null>(null);
+    const activeTeam = team === null ? '' : String(team);
+    const teamTabs = [{ id: '', name: 'Все команды' }, ...teams.map((item) => ({ id: String(item.id), name: item.name })), { id: '0', name: 'Без команды' }];
+    if (!teamTabs.some((item) => item.id === activeTeam)) teamTabs.push({ id: activeTeam, name: `Команда ${activeTeam}` });
+    const selectionKey = `${links.self}:${period.from}:${period.to}:${activeTeam}`;
+    const openLeads = (filter: LeadsFilter) => setLeadsFilter({ key: selectionKey, filter });
 
-    const [leadsFilter, setLeadsFilter] = useState<LeadsFilter | null>(null);
+    useEffect(() => {
+        setFrom(period.from);
+        setTo(period.to);
+        setLeadsFilter(null);
+    }, [selectionKey]);
 
-    const periodParams = { from: appliedFrom, to: appliedTo };
-    const overviewState = useApiData<OverviewData>(links.overview, periodParams);
-    const shiftState = useApiData<ShiftData>(links.shiftBreakdown, periodParams);
-    const avitoCabinetState = useApiData<AvitoCabinetData>(links.avitoCabinetBreakdown, periodParams);
-    const funnelState = useApiData<FunnelData>(links.funnel, periodParams);
-    const lossReasonsState = useApiData<LossReasonsData>(links.lossReasons, periodParams);
+    const periodParams = { from: period.from, to: period.to, team: activeTeam || undefined };
+    const overviewState = useReportData<OverviewData>(links.overview, periodParams);
+    const shiftState = useReportData<ShiftData>(links.shiftBreakdown, periodParams);
+    const avitoCabinetState = useReportData<AvitoCabinetData>(links.avitoCabinetBreakdown, periodParams);
+    const funnelState = useReportData<FunnelData>(links.funnel, periodParams);
+    const lossReasonsState = useReportData<LossReasonsData>(links.lossReasons, periodParams);
+
+    const navigate = (nextTeam: string, nextFrom = period.from, nextTo = period.to) => {
+        setLeadsFilter(null);
+        const url = new URL(window.location.href);
+        url.searchParams.set('from', nextFrom);
+        url.searchParams.set('to', nextTo);
+        if (nextTeam === '') url.searchParams.delete('team');
+        else url.searchParams.set('team', nextTeam);
+        router.get(url.toString(), {}, { preserveState: true, preserveScroll: true });
+    };
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        setAppliedFrom(from);
-        setAppliedTo(to);
+        navigate(activeTeam, from, to);
     };
 
     return (
@@ -765,7 +817,7 @@ export default function ManagerPipelineDashboard({ account, period, links }: Pro
                 <WidgetHeader
                     title="Менеджеры подбор"
                     account={account}
-                    period={{ ...period, from: appliedFrom, to: appliedTo }}
+                    period={period}
                     from={from}
                     to={to}
                     onFromChange={setFrom}
@@ -773,45 +825,76 @@ export default function ManagerPipelineDashboard({ account, period, links }: Pro
                     onSubmit={handleSubmit}
                 />
 
-                <div className="flex justify-end">
-                    <a
-                        href={buildUrl(links.export, { from: appliedFrom, to: appliedTo })}
-                        className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
-                    >
-                        <Download className="size-3.5" />
-                        Экспорт в Excel
-                    </a>
+                <div role="tablist" aria-label="Команды менеджеров" className="flex flex-wrap gap-2 rounded-2xl bg-white p-2 shadow-sm ring-1 ring-slate-200">
+                    {teamTabs.map((item, index) => (
+                        <button
+                            key={item.id}
+                            id={`manager-team-${item.id || 'all'}`}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeTeam === item.id}
+                            aria-controls="manager-team-panel"
+                            tabIndex={activeTeam === item.id ? 0 : -1}
+                            onClick={() => { if (item.id !== activeTeam) navigate(item.id); }}
+                            onKeyDown={(event) => {
+                                const next = event.key === 'ArrowRight' ? (index + 1) % teamTabs.length
+                                    : event.key === 'ArrowLeft' ? (index + teamTabs.length - 1) % teamTabs.length
+                                    : event.key === 'Home' ? 0
+                                    : event.key === 'End' ? teamTabs.length - 1 : null;
+                                if (next === null) return;
+                                event.preventDefault();
+                                const nextTeam = teamTabs[next].id;
+                                navigate(nextTeam);
+                                document.getElementById(`manager-team-${nextTeam || 'all'}`)?.focus();
+                            }}
+                            className={`min-w-0 flex-1 basis-36 break-words rounded-xl px-4 py-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${activeTeam === item.id ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                            {item.name}
+                        </button>
+                    ))}
                 </div>
 
-                <OverviewSection
-                    state={overviewState}
-                    leadsUrl={links.overviewLeads}
-                    funnelLeadsUrl={links.funnelLeads}
-                    onOpenLeads={setLeadsFilter}
-                />
+                <div id="manager-team-panel" role="tabpanel" aria-labelledby={`manager-team-${activeTeam || 'all'}`} tabIndex={0} key={selectionKey} className="space-y-5 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600">
+                    <div className="flex justify-end">
+                        <a
+                            href={buildUrl(links.export, periodParams)}
+                            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700"
+                        >
+                            <Download className="size-3.5" />
+                            Экспорт в Excel
+                        </a>
+                    </div>
 
-                <ShiftSection
-                    state={shiftState}
-                    leadsUrl={links.shiftLeads}
-                    onOpenLeads={setLeadsFilter}
-                />
+                    <OverviewSection
+                        state={overviewState}
+                        leadsUrl={links.overviewLeads}
+                        funnelLeadsUrl={links.funnelLeads}
+                        onOpenLeads={openLeads}
+                    />
 
-                <AvitoCabinetSection
-                    state={avitoCabinetState}
-                    leadsUrl={links.avitoCabinetLeads}
-                    onOpenLeads={setLeadsFilter}
-                />
+                    <ShiftSection
+                        state={shiftState}
+                        leadsUrl={links.shiftLeads}
+                        onOpenLeads={openLeads}
+                    />
 
-                <FunnelSection state={funnelState} leadsUrl={links.funnelLeads} onOpenLeads={setLeadsFilter} />
+                    <AvitoCabinetSection
+                        state={avitoCabinetState}
+                        leadsUrl={links.avitoCabinetLeads}
+                        onOpenLeads={openLeads}
+                    />
 
-                <LossReasonsSection state={lossReasonsState} leadsUrl={links.lossReasonLeads} onOpenLeads={setLeadsFilter} />
+                    <FunnelSection state={funnelState} leadsUrl={links.funnelLeads} onOpenLeads={openLeads} />
+
+                    <LossReasonsSection state={lossReasonsState} leadsUrl={links.lossReasonLeads} onOpenLeads={openLeads} />
+                </div>
             </div>
 
-            {leadsFilter !== null && (
+            {leadsFilter?.key === selectionKey && (
                 <LeadsModal
-                    filter={leadsFilter}
-                    from={appliedFrom}
-                    to={appliedTo}
+                    filter={{ ...leadsFilter.filter, extraParams: { ...leadsFilter.filter.extraParams, team: activeTeam } }}
+                    from={period.from}
+                    to={period.to}
                     baseDomain={account.base_domain}
                     onClose={() => setLeadsFilter(null)}
                 />
@@ -819,3 +902,5 @@ export default function ManagerPipelineDashboard({ account, period, links }: Pro
         </div>
     );
 }
+
+ManagerPipelineDashboard.layout = (page: ReactNode) => <ManagerReportLayout>{page}</ManagerReportLayout>;
