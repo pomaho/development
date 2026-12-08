@@ -17,16 +17,19 @@ class AmoManagerPipelineDashboardController extends Controller
 {
     private const WIDGET_CODE = 'manager_pipeline_dashboard';
 
-    public function show(Request $request, string $publicKey): Response
+    public function show(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService): Response
     {
         $installation = $this->installation($publicKey);
         [$from, $to, $periodMeta] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return Inertia::render('Widgets/Amo/ManagerPipelineDashboard', [
             'account' => [
                 'name' => $installation->account->name,
                 'base_domain' => $installation->account->base_domain,
             ],
+            'teams' => $statisticsService->managerPipelineTeams($installation->account),
+            'team' => $config['manager_team_id'] ?? null,
             'period' => [
                 'from' => $from->toDateString(),
                 'to' => $to->toDateString(),
@@ -53,9 +56,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
-            'data' => $statisticsService->managerPipelineOverview($installation->account, $from, $to, $installation->config ?? []),
+            'data' => $statisticsService->managerPipelineOverview($installation->account, $from, $to, $config),
         ]);
     }
 
@@ -63,6 +67,7 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
             'data' => $statisticsService->managerPipelineLeads(
@@ -73,7 +78,7 @@ class AmoManagerPipelineDashboardController extends Controller
                 $request->boolean('success_only'),
                 false,
                 300,
-                $installation->config ?? [],
+                $config,
                 (string) $request->query('project', ''),
                 (string) $request->query('city', ''),
                 (string) $request->query('vacancy', ''),
@@ -85,9 +90,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
-            'data' => $statisticsService->managerPipelineShiftBreakdown($installation->account, $from, $to, $installation->config ?? []),
+            'data' => $statisticsService->managerPipelineShiftBreakdown($installation->account, $from, $to, $config),
         ]);
     }
 
@@ -95,6 +101,7 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
             'data' => $statisticsService->managerPipelineLeads(
@@ -104,6 +111,8 @@ class AmoManagerPipelineDashboardController extends Controller
                 (string) $request->query('manager', ''),
                 true,
                 $request->boolean('fifth_shift_only'),
+                300,
+                $config,
             ),
         ]);
     }
@@ -112,9 +121,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
-            'data' => $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to),
+            'data' => $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to, $config),
         ]);
     }
 
@@ -122,6 +132,7 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
             'data' => $statisticsService->managerPipelineAvitoCabinetLeads(
@@ -130,6 +141,8 @@ class AmoManagerPipelineDashboardController extends Controller
                 $to,
                 (string) $request->query('cabinet', ''),
                 $request->boolean('success_only'),
+                300,
+                $config,
             ),
         ]);
     }
@@ -138,9 +151,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
-            'data' => $statisticsService->managerPipelineFunnel($installation->account, $from, $to),
+            'data' => $statisticsService->managerPipelineFunnel($installation->account, $from, $to, $config),
         ]);
     }
 
@@ -148,6 +162,7 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
             'data' => $statisticsService->managerPipelineFunnelLeads(
@@ -157,6 +172,8 @@ class AmoManagerPipelineDashboardController extends Controller
                 (int) $request->query('status_id', 0),
                 (string) $request->query('mode', 'reached'),
                 (string) $request->query('manager', ''),
+                300,
+                $config,
             ),
         ]);
     }
@@ -165,9 +182,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
-            'data' => $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $installation->config ?? []),
+            'data' => $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $config),
         ]);
     }
 
@@ -175,6 +193,7 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
         return response()->json([
             'data' => $statisticsService->managerPipelineLossReasonLeads(
@@ -183,7 +202,7 @@ class AmoManagerPipelineDashboardController extends Controller
                 $to,
                 $request->query('reason'),
                 300,
-                $installation->config ?? [],
+                $config,
                 (string) $request->query('project', ''),
                 (string) $request->query('city', ''),
                 (string) $request->query('vacancy', ''),
@@ -195,9 +214,10 @@ class AmoManagerPipelineDashboardController extends Controller
     {
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
 
-        $overview = $statisticsService->managerPipelineOverview($installation->account, $from, $to, $installation->config ?? []);
-        $shift = $statisticsService->managerPipelineShiftBreakdown($installation->account, $from, $to, $installation->config ?? []);
+        $overview = $statisticsService->managerPipelineOverview($installation->account, $from, $to, $config);
+        $shift = $statisticsService->managerPipelineShiftBreakdown($installation->account, $from, $to, $config);
         $managerLocationRows = [];
         foreach ($overview['rows'] as $manager) {
             foreach ($manager['projects'] as $project) {
@@ -216,9 +236,9 @@ class AmoManagerPipelineDashboardController extends Controller
                 }
             }
         }
-        $avitoCabinets = $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to);
-        $funnel = $statisticsService->managerPipelineFunnel($installation->account, $from, $to);
-        $lossReasons = $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $installation->config ?? []);
+        $avitoCabinets = $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to, $config);
+        $funnel = $statisticsService->managerPipelineFunnel($installation->account, $from, $to, $config);
+        $lossReasons = $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $config);
 
         return $excelExport->exportFlatOnly(WidgetExcelExportService::filename($from, $to), [
             [
@@ -300,6 +320,17 @@ class AmoManagerPipelineDashboardController extends Controller
                 ->where('code', self::WIDGET_CODE)
                 ->where('is_enabled', true))
             ->firstOrFail();
+    }
+
+    private function reportConfig(Request $request, AmoAccountDashboardWidget $installation): array
+    {
+        $validated = $request->validate(['team' => ['nullable', 'integer', 'min:0']]);
+        $config = $installation->config ?? [];
+        if (isset($validated['team'])) {
+            $config['manager_team_id'] = (int) $validated['team'];
+        }
+
+        return $config;
     }
 
     private function period(Request $request): array

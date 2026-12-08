@@ -8,6 +8,7 @@ use App\Models\CrmCustomFieldSnapshot;
 use App\Models\CrmEntitySnapshot;
 use App\Models\CrmPipelineSnapshot;
 use App\Models\CrmPipelineStatusSnapshot;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -537,6 +538,49 @@ class AmoTaskStatisticsService
         return ['leads' => $leads, 'total' => $total, 'limited' => $total > $limit, 'limit' => $limit];
     }
 
+    public function managerPipelineTeams(AmoAccount $account): array
+    {
+        return AmoUsersSnapshot::query()
+            ->where('amo_account_id', $account->id)
+            ->where('group_id', '>', 0)
+            ->get()
+            ->unique('group_id')
+            ->map(fn (AmoUsersSnapshot $user): array => ['id' => (int) $user->group_id, 'name' => $this->groupName($user)])
+            ->sortBy('name')
+            ->values()
+            ->all();
+    }
+
+    private function scopeManagerPipelineTeam(Builder $query, AmoAccount $account, array $config): void
+    {
+        if (!isset($config['manager_team_id'])) {
+            return;
+        }
+
+        $teamId = (int) $config['manager_team_id'];
+        $users = AmoUsersSnapshot::query()->where('amo_account_id', $account->id);
+        if ($teamId === 0) {
+            $users->where('group_id', '>', 0);
+            $query->where(fn ($q) => $q->whereNull('responsible_user_id')
+                ->orWhereNotIn('responsible_user_id', $users->select('amo_user_id')));
+        } else {
+            $query->whereIn('responsible_user_id', $users->where('group_id', $teamId)->select('amo_user_id'));
+        }
+    }
+
+    private function managerPipelineTeamCacheSuffix(AmoAccount $account, array $config): array
+    {
+        if (!isset($config['manager_team_id'])) {
+            return [];
+        }
+
+        // Membership and names can change without any deal update or cache invalidation.
+        $users = AmoUsersSnapshot::query()->where('amo_account_id', $account->id)
+            ->orderBy('amo_user_id')->get(['amo_user_id', 'group_id', 'name'])->toJson();
+
+        return ['team', (int) $config['manager_team_id'], hash('sha256', $users)];
+    }
+
     public function managerPipelineOverview(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = []): array
     {
         $stats = $this->managerPipelineStats($account, $from, $to, $config);
@@ -641,6 +685,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 // Overview/shift reports only cover closed deals (142 "Встал в график" /
                 // 143 "Закрыто и не реализовано") — leads still in progress are excluded
                 // so totals equal success + closed-fail, not everything ever created.
@@ -687,16 +732,16 @@ class AmoTaskStatisticsService
         return ['leads' => $leads, 'total' => $total, 'limited' => $total > $limit, 'limit' => $limit];
     }
 
-    public function managerPipelineAvitoCabinetBreakdown(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null): array
+    public function managerPipelineAvitoCabinetBreakdown(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = []): array
     {
         return Cache::remember(
-            $this->managerPipelineAvitoCabinetCacheKey($account, $from, $to),
+            $this->managerPipelineAvitoCabinetCacheKey($account, $from, $to, $config),
             now()->addMinutes(10),
-            fn (): array => $this->buildManagerPipelineAvitoCabinetBreakdown($account, $from, $to),
+            fn (): array => $this->buildManagerPipelineAvitoCabinetBreakdown($account, $from, $to, $config),
         );
     }
 
-    private function buildManagerPipelineAvitoCabinetBreakdown(AmoAccount $account, ?Carbon $from, ?Carbon $to): array
+    private function buildManagerPipelineAvitoCabinetBreakdown(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): array
     {
         [$pipelineIds, $successPairs] = $this->managerPipelineResolve($account);
 
@@ -719,6 +764,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
                 ->orderBy('id')
@@ -758,7 +804,7 @@ class AmoTaskStatisticsService
         ];
     }
 
-    public function managerPipelineAvitoCabinetLeads(AmoAccount $account, ?Carbon $from, ?Carbon $to, string $cabinetName, bool $successOnly = false, int $limit = 300): array
+    public function managerPipelineAvitoCabinetLeads(AmoAccount $account, ?Carbon $from, ?Carbon $to, string $cabinetName, bool $successOnly = false, int $limit = 300, array $config = []): array
     {
         [$pipelineIds, $successPairs] = $this->managerPipelineResolve($account);
 
@@ -772,6 +818,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
                 ->orderBy('id')
@@ -802,12 +849,12 @@ class AmoTaskStatisticsService
         return ['leads' => $leads, 'total' => $total, 'limited' => $total > $limit, 'limit' => $limit];
     }
 
-    public function managerPipelineFunnel(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null): array
+    public function managerPipelineFunnel(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = []): array
     {
         return Cache::remember(
-            $this->managerPipelineFunnelCacheKey($account, $from, $to),
+            $this->managerPipelineFunnelCacheKey($account, $from, $to, $config),
             now()->addMinutes(10),
-            fn (): array => $this->buildManagerPipelineFunnel($account, $from, $to),
+            fn (): array => $this->buildManagerPipelineFunnel($account, $from, $to, $config),
         );
     }
 
@@ -831,7 +878,7 @@ class AmoTaskStatisticsService
      *   observed) stage never contributes a sample, since we don't know yet
      *   how long it'll stay — avoids biasing averages with still-open dwells.
      */
-    private function buildManagerPipelineFunnel(AmoAccount $account, ?Carbon $from, ?Carbon $to): array
+    private function buildManagerPipelineFunnel(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): array
     {
         // See buildMassRecruitmentFunnel()'s set_time_limit note: now that saveEvent()
         // stores real payloads instead of the empty-raw placeholder it used to, the
@@ -863,6 +910,7 @@ class AmoTaskStatisticsService
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->whereIn('pipeline_id', $pipelineIds)
+            ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
             ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
             ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
             ->orderBy('id')
@@ -982,7 +1030,7 @@ class AmoTaskStatisticsService
      * transition FROM $statusId TO 142 / 143 / anything else, matching one row's
      * exit_success_count / exit_fail_count / exit_other_count.
      */
-    public function managerPipelineFunnelLeads(AmoAccount $account, ?Carbon $from, ?Carbon $to, int $statusId, string $mode, string $managerName = '', int $limit = 300): array
+    public function managerPipelineFunnelLeads(AmoAccount $account, ?Carbon $from, ?Carbon $to, int $statusId, string $mode, string $managerName = '', int $limit = 300, array $config = []): array
     {
         set_time_limit(120);
 
@@ -996,6 +1044,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
                 ->get(['external_id', 'name', 'status_id', 'entity_created_at', 'responsible_user_id']);
@@ -1107,9 +1156,9 @@ class AmoTaskStatisticsService
         return ['leads' => $leads, 'total' => $total, 'limited' => $total > $limit, 'limit' => $limit];
     }
 
-    private function managerPipelineFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
+    private function managerPipelineFunnelCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = $this->leadReportCacheVersion($account, [], ['status_id'], [], true);
+        $version = $this->leadReportCacheVersion($account, [], isset($config['manager_team_id']) ? ['status_id', 'responsible_user_id'] : ['status_id'], [], true);
 
         return implode(':', [
             'amo_manager_pipeline_funnel',
@@ -1117,6 +1166,7 @@ class AmoTaskStatisticsService
             $version,
             $from?->timestamp ?? 'null',
             $to?->timestamp ?? 'null',
+            ...$this->managerPipelineTeamCacheSuffix($account, $config),
         ]);
     }
 
@@ -1500,6 +1550,7 @@ class AmoTaskStatisticsService
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'leads')
             ->whereIn('pipeline_id', $pipelineIds)
+            ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
             ->where('status_id', 143)
             ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
             ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
@@ -1601,6 +1652,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 ->where('status_id', 143)
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
@@ -1633,7 +1685,7 @@ class AmoTaskStatisticsService
         $version = $this->leadReportCacheVersion(
             $account,
             [...$config, 'pipeline_id' => 0],
-            ['status_id'],
+            isset($config['manager_team_id']) ? ['status_id', 'responsible_user_id'] : ['status_id'],
             [
                 self::LOSS_REASON_FIELD_NAME,
                 'project' => self::PROJECT_FIELD_NAME,
@@ -1651,6 +1703,7 @@ class AmoTaskStatisticsService
             data_get($config, 'project_field_id') ?: data_get($config, 'project_field_name', self::PROJECT_FIELD_NAME),
             data_get($config, 'city_field_id') ?: data_get($config, 'city_field_name', self::CITY_FIELD_NAME),
             data_get($config, 'vacancy_field_id') ?: data_get($config, 'vacancy_field_name', self::VACANCY_FIELD_NAME),
+            ...$this->managerPipelineTeamCacheSuffix($account, $config),
         ]);
     }
 
@@ -2455,6 +2508,7 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
+                ->tap(fn (Builder $query) => $this->scopeManagerPipelineTeam($query, $account, $config))
                 // Only closed deals (142 "Встал в график" / 143 "Закрыто и не реализовано") —
                 // leads still in progress are excluded, so total_count always equals
                 // success_count + the closed-fail count, not everything ever created.
@@ -3643,12 +3697,13 @@ class AmoTaskStatisticsService
             data_get($config, 'project_field_id') ?: data_get($config, 'project_field_name', self::PROJECT_FIELD_NAME),
             data_get($config, 'city_field_id') ?: data_get($config, 'city_field_name', self::CITY_FIELD_NAME),
             data_get($config, 'vacancy_field_id') ?: data_get($config, 'vacancy_field_name', self::VACANCY_FIELD_NAME),
+            ...$this->managerPipelineTeamCacheSuffix($account, $config),
         ]);
     }
 
-    private function managerPipelineAvitoCabinetCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to): string
+    private function managerPipelineAvitoCabinetCacheKey(AmoAccount $account, ?Carbon $from, ?Carbon $to, array $config = []): string
     {
-        $version = $this->leadReportCacheVersion($account, [], ['status_id', 'tags']);
+        $version = $this->leadReportCacheVersion($account, [], isset($config['manager_team_id']) ? ['status_id', 'tags', 'responsible_user_id'] : ['status_id', 'tags']);
 
         return implode(':', [
             'amo_manager_pipeline_avito_cabinet',
@@ -3656,6 +3711,7 @@ class AmoTaskStatisticsService
             $version,
             $from?->timestamp ?? 'null',
             $to?->timestamp ?? 'null',
+            ...$this->managerPipelineTeamCacheSuffix($account, $config),
         ]);
     }
 
