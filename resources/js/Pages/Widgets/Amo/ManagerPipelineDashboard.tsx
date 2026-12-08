@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { ChevronDown, Download, X } from 'lucide-react';
 import {
     AccentSummary, buildUrl, EmptyState, type LoadState, ReportSection,
@@ -774,21 +774,24 @@ function LossReasonsSection({ state, leadsUrl, onOpenLeads }: {
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function ManagerPipelineDashboard(props: Props) {
+    const { url } = usePage();
     const teams = ['Альфа', 'Бета', 'Зета'].flatMap((name) => props.teams.filter((team) => team.name === name));
-    const team = teams.find((item) => item.id === props.team) ?? teams.find((item) => item.name === 'Альфа');
-    if (!team) {
+    const team = new URL(url, 'http://localhost').searchParams.get('tab') === 'all'
+        ? 'all'
+        : (teams.find((item) => item.id === props.team) ?? teams.find((item) => item.name === 'Альфа'))?.id;
+    if (team === undefined) {
         return <div className="p-5"><EmptyState>Команда «Альфа» не найдена в списке пользователей amoCRM.</EmptyState></div>;
     }
 
-    return <ManagerPipelineTeamReport {...props} teams={teams} team={team.id} />;
+    return <ManagerPipelineTeamReport {...props} teams={teams} team={team} />;
 }
 
-function ManagerPipelineTeamReport({ account, period, links, teams, team }: Props & { team: number }) {
+function ManagerPipelineTeamReport({ account, period, links, teams, team }: Omit<Props, 'team'> & { team: number | 'all' }) {
     const [from, setFrom] = useState(period.from);
     const [to, setTo] = useState(period.to);
     const [leadsFilter, setLeadsFilter] = useState<{ key: string; filter: LeadsFilter } | null>(null);
     const activeTeam = String(team);
-    const teamTabs = teams.map((item) => ({ id: String(item.id), name: item.name }));
+    const teamTabs = [{ id: 'all', name: 'Все команды' }, ...teams.map((item) => ({ id: String(item.id), name: item.name }))];
     const selectionKey = `${links.self}:${period.from}:${period.to}:${activeTeam}`;
     const openLeads = (filter: LeadsFilter) => setLeadsFilter({ key: selectionKey, filter });
 
@@ -798,7 +801,7 @@ function ManagerPipelineTeamReport({ account, period, links, teams, team }: Prop
         setLeadsFilter(null);
     }, [selectionKey]);
 
-    const periodParams = { from: period.from, to: period.to, team: activeTeam };
+    const periodParams = { from: period.from, to: period.to, team: team === 'all' ? undefined : activeTeam };
     const overviewState = useReportData<OverviewData>(links.overview, periodParams);
     const shiftState = useReportData<ShiftData>(links.shiftBreakdown, periodParams);
     const avitoCabinetState = useReportData<AvitoCabinetData>(links.avitoCabinetBreakdown, periodParams);
@@ -810,7 +813,13 @@ function ManagerPipelineTeamReport({ account, period, links, teams, team }: Prop
         const url = new URL(window.location.href);
         url.searchParams.set('from', nextFrom);
         url.searchParams.set('to', nextTo);
-        url.searchParams.set('team', nextTeam);
+        if (nextTeam === 'all') {
+            url.searchParams.set('tab', 'all');
+            url.searchParams.delete('team');
+        } else {
+            url.searchParams.set('team', nextTeam);
+            url.searchParams.delete('tab');
+        }
         router.get(url.toString(), {}, { preserveState: true, preserveScroll: true });
     };
 
@@ -900,7 +909,7 @@ function ManagerPipelineTeamReport({ account, period, links, teams, team }: Prop
 
             {leadsFilter?.key === selectionKey && (
                 <LeadsModal
-                    filter={{ ...leadsFilter.filter, extraParams: { ...leadsFilter.filter.extraParams, team: activeTeam } }}
+                    filter={{ ...leadsFilter.filter, extraParams: { ...leadsFilter.filter.extraParams, team: team === 'all' ? '' : activeTeam } }}
                     from={period.from}
                     to={period.to}
                     baseDomain={account.base_domain}
