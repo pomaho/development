@@ -773,13 +773,22 @@ function LossReasonsSection({ state, leadsUrl, onOpenLeads }: {
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
-export default function ManagerPipelineDashboard({ account, period, links, teams, team }: Props) {
+export default function ManagerPipelineDashboard(props: Props) {
+    const teams = ['Альфа', 'Бета', 'Зета'].flatMap((name) => props.teams.filter((team) => team.name === name));
+    const team = teams.find((item) => item.id === props.team) ?? teams.find((item) => item.name === 'Альфа');
+    if (!team) {
+        return <div className="p-5"><EmptyState>Команда «Альфа» не найдена в списке пользователей amoCRM.</EmptyState></div>;
+    }
+
+    return <ManagerPipelineTeamReport {...props} teams={teams} team={team.id} />;
+}
+
+function ManagerPipelineTeamReport({ account, period, links, teams, team }: Props & { team: number }) {
     const [from, setFrom] = useState(period.from);
     const [to, setTo] = useState(period.to);
     const [leadsFilter, setLeadsFilter] = useState<{ key: string; filter: LeadsFilter } | null>(null);
-    const activeTeam = team === null ? '' : String(team);
-    const teamTabs = [{ id: '', name: 'Все команды' }, ...teams.map((item) => ({ id: String(item.id), name: item.name })), { id: '0', name: 'Без команды' }];
-    if (!teamTabs.some((item) => item.id === activeTeam)) teamTabs.push({ id: activeTeam, name: `Команда ${activeTeam}` });
+    const activeTeam = String(team);
+    const teamTabs = teams.map((item) => ({ id: String(item.id), name: item.name }));
     const selectionKey = `${links.self}:${period.from}:${period.to}:${activeTeam}`;
     const openLeads = (filter: LeadsFilter) => setLeadsFilter({ key: selectionKey, filter });
 
@@ -789,7 +798,7 @@ export default function ManagerPipelineDashboard({ account, period, links, teams
         setLeadsFilter(null);
     }, [selectionKey]);
 
-    const periodParams = { from: period.from, to: period.to, team: activeTeam || undefined };
+    const periodParams = { from: period.from, to: period.to, team: activeTeam };
     const overviewState = useReportData<OverviewData>(links.overview, periodParams);
     const shiftState = useReportData<ShiftData>(links.shiftBreakdown, periodParams);
     const avitoCabinetState = useReportData<AvitoCabinetData>(links.avitoCabinetBreakdown, periodParams);
@@ -801,8 +810,7 @@ export default function ManagerPipelineDashboard({ account, period, links, teams
         const url = new URL(window.location.href);
         url.searchParams.set('from', nextFrom);
         url.searchParams.set('to', nextTo);
-        if (nextTeam === '') url.searchParams.delete('team');
-        else url.searchParams.set('team', nextTeam);
+        url.searchParams.set('team', nextTeam);
         router.get(url.toString(), {}, { preserveState: true, preserveScroll: true });
     };
 
@@ -829,7 +837,7 @@ export default function ManagerPipelineDashboard({ account, period, links, teams
                     {teamTabs.map((item, index) => (
                         <button
                             key={item.id}
-                            id={`manager-team-${item.id || 'all'}`}
+                            id={`manager-team-${item.id}`}
                             type="button"
                             role="tab"
                             aria-selected={activeTeam === item.id}
@@ -845,7 +853,7 @@ export default function ManagerPipelineDashboard({ account, period, links, teams
                                 event.preventDefault();
                                 const nextTeam = teamTabs[next].id;
                                 navigate(nextTeam);
-                                document.getElementById(`manager-team-${nextTeam || 'all'}`)?.focus();
+                                document.getElementById(`manager-team-${nextTeam}`)?.focus();
                             }}
                             className={`min-w-0 flex-1 basis-36 break-words rounded-xl px-4 py-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-600 ${activeTeam === item.id ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}
                         >
@@ -854,7 +862,7 @@ export default function ManagerPipelineDashboard({ account, period, links, teams
                     ))}
                 </div>
 
-                <div id="manager-team-panel" role="tabpanel" aria-labelledby={`manager-team-${activeTeam || 'all'}`} tabIndex={0} key={selectionKey} className="space-y-5 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600">
+                <div id="manager-team-panel" role="tabpanel" aria-labelledby={`manager-team-${activeTeam}`} tabIndex={0} key={selectionKey} className="space-y-5 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-600">
                     <div className="flex justify-end">
                         <a
                             href={buildUrl(links.export, periodParams)}
