@@ -591,6 +591,8 @@ class AmoTaskStatisticsService
                 'total_count' => $m['total_count'],
                 'success_count' => $m['success_count'],
                 'conversion_rate' => $m['total_count'] > 0 ? round($m['success_count'] / $m['total_count'] * 100, 1) : 0.0,
+                'qualified_to_ss' => $m['qualified_to_ss'],
+                'ss_to_schedule' => $m['ss_to_schedule'],
                 'stage_counts' => collect($m['stage_counts'])
                     ->map(fn (int $count, int $statusId): array => [
                         'status_id' => $statusId,
@@ -662,7 +664,8 @@ class AmoTaskStatisticsService
         array $config = [],
         string $project = '',
         string $city = '',
-        string $vacancy = ''
+        string $vacancy = '',
+        string $conversion = ''
     ): array {
         [$pipelineIds, $successPairs, $fifthShiftFieldId] = $this->managerPipelineResolve($account);
         $locationFields = $this->projectCityVacancyFields(
@@ -679,6 +682,17 @@ class AmoTaskStatisticsService
         $leads = [];
         $total = 0;
 
+        $conversionIds = null;
+        if ($conversion !== '') {
+            $stats = $this->managerPipelineStats($account, $from, $to, $config);
+            $conversionIds = [];
+            foreach ($stats['managers'] as $manager) {
+                if (mb_strtolower(trim($manager['name'])) === $normalisedManager) {
+                    $conversionIds += $manager['conversion_lead_ids'][$conversion] ?? [];
+                }
+            }
+        }
+
         if ($pipelineIds->isNotEmpty()) {
             CrmEntitySnapshot::query()
                 ->select(['id', 'external_id', 'name', 'pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'custom_fields_values'])
@@ -693,8 +707,11 @@ class AmoTaskStatisticsService
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
                 ->orderBy('id')
-                ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $normalisedManager, $successOnly, $fifthShiftOnly, $successPairs, $users, $fifthShiftFieldId, $locationFields, $project, $city, $vacancy): void {
+                ->chunkById(500, function ($chunk) use (&$leads, &$total, $limit, $normalisedManager, $successOnly, $fifthShiftOnly, $successPairs, $users, $fifthShiftFieldId, $locationFields, $project, $city, $vacancy, $conversionIds): void {
                     foreach ($chunk as $lead) {
+                        if ($conversionIds !== null && !isset($conversionIds[(string) $lead->external_id])) {
+                            continue;
+                        }
                         $responsibleId = (int) ($lead->responsible_user_id ?? 0);
                         $leadManager = mb_strtolower(trim($users->get($responsibleId)?->name ?? 'Без ответственного'));
 
@@ -2424,19 +2441,20 @@ class AmoTaskStatisticsService
      *
      * @return array<string, array<int, true>>
      */
-    private function visitedStatusesByLead(AmoAccount $account, \Illuminate\Support\Collection $pipelineIds, ?string $reliableFrom = self::MANAGER_PIPELINE_EVENTS_RELIABLE_FROM): array
+    private function visitedStatusesByLead(AmoAccount $account, \Illuminate\Support\Collection $pipelineIds, ?string $reliableFrom = self::MANAGER_PIPELINE_EVENTS_RELIABLE_FROM, ?array &$conversionHistory = null, array $conversionStages = []): array
     {
         $pipelineIdSet = $pipelineIds->all();
         $visited = [];
 
         CrmEntitySnapshot::query()
             ->select(['raw'])
+            ->when($conversionHistory !== null, fn ($q) => $q->addSelect(['id', 'entity_created_at']))
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'events')
             ->where('event_type', 'lead_status_changed')
             ->when($reliableFrom !== null, fn ($q) => $q->where('entity_created_at', '>=', $reliableFrom))
             ->get()
-            ->each(function ($event) use (&$visited, $pipelineIdSet): void {
+            ->each(function ($event) use (&$visited, $pipelineIdSet, &$conversionHistory, $conversionStages): void {
                 $raw = $event->raw ?? [];
                 $entityId = (string) ($raw['entity_id'] ?? '');
                 if ($entityId === '') {
@@ -2453,6 +2471,17 @@ class AmoTaskStatisticsService
                 $afterPipeline = (int) ($raw['value_after'][0]['lead_status']['pipeline_id'] ?? 0);
                 if ($afterStatus > 0 && in_array($afterPipeline, $pipelineIdSet, true)) {
                     $visited[$entityId][$afterStatus] = true;
+                }
+
+                if ($conversionHistory !== null) {
+                    foreach ([[$beforePipeline, $beforeStatus], [$afterPipeline, $afterStatus]] as $side => [$pipeline, $status]) {
+                        if (in_array($status, $conversionStages[$pipeline] ?? [], true)) {
+                            $conversionHistory[$entityId][$pipeline][] = [
+                                (int) ($raw['created_at'] ?? $event->entity_created_at?->timestamp ?? 0),
+                                $event->id, $side, $status,
+                            ];
+                        }
+                    }
                 }
             });
 
@@ -2491,10 +2520,23 @@ class AmoTaskStatisticsService
                 ->where('amo_account_id', $account->id)
                 ->whereIn('amo_pipeline_id', $pipelineIds)
                 ->orderBy('sort')
-                ->get(['amo_status_id', 'name', 'sort'])
+                ->get(['amo_pipeline_id', 'amo_status_id', 'name', 'sort'])
             : collect();
         $emptyStageCounts = $statuses->mapWithKeys(fn ($status): array => [$status->amo_status_id => 0])->all();
-        $visitedByLead = $pipelineFound ? $this->visitedStatusesByLead($account, $pipelineIds) : [];
+        $conversionStages = [];
+        foreach ($statuses as $status) {
+            $key = match (mb_strtolower(trim($status->name))) {
+                'квалифицировать лида' => 'qualified',
+                'направлен на сс' => 'ss',
+                'встал в график' => 'schedule',
+                default => null,
+            };
+            if ($key !== null) {
+                $conversionStages[$status->amo_pipeline_id][$key] = (int) $status->amo_status_id;
+            }
+        }
+        $conversionHistory = [];
+        $visitedByLead = $pipelineFound ? $this->visitedStatusesByLead($account, $pipelineIds, self::MANAGER_PIPELINE_EVENTS_RELIABLE_FROM, $conversionHistory, $conversionStages) : [];
         $locationFields = $this->projectCityVacancyFields(
             CrmCustomFieldSnapshot::query()->where('amo_account_id', $account->id)->where('entity_type', 'leads'),
             $config,
@@ -2504,7 +2546,7 @@ class AmoTaskStatisticsService
 
         if ($pipelineFound) {
             CrmEntitySnapshot::query()
-                ->select(['id', 'external_id', 'pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'custom_fields_values'])
+                ->select(['id', 'external_id', 'pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'entity_updated_at', 'custom_fields_values'])
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
@@ -2516,7 +2558,7 @@ class AmoTaskStatisticsService
                 ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
                 ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
                 ->orderBy('id')
-                ->chunkById(500, function ($leads) use (&$managers, $users, $fifthShiftFieldId, $successPairs, $statuses, $emptyStageCounts, $visitedByLead, $locationFields): void {
+                ->chunkById(500, function ($leads) use (&$managers, $users, $fifthShiftFieldId, $successPairs, $statuses, $emptyStageCounts, $visitedByLead, $locationFields, $conversionStages, $conversionHistory): void {
                     foreach ($leads as $lead) {
                         $responsibleId = (int) ($lead->responsible_user_id ?? 0);
                         $managerName = $users->get($responsibleId)?->name ?? 'Без ответственного';
@@ -2527,10 +2569,31 @@ class AmoTaskStatisticsService
                             'success_count' => 0,
                             'fifth_shift_count' => 0,
                             'stage_counts' => $emptyStageCounts,
+                            'qualified_to_ss' => ['count' => 0, 'base_count' => 0, 'percent' => null, 'bypass_count' => 0, 'available' => true],
+                            'ss_to_schedule' => ['count' => 0, 'base_count' => 0, 'percent' => null, 'bypass_count' => 0, 'available' => true],
+                            'conversion_lead_ids' => [],
                             // Project → city → vacancy drill-down, from the same leads as the row.
                             'projects' => [],
                         ];
                         $managers[$managerName]['total_count']++;
+
+                        $history = $conversionHistory[(string) $lead->external_id][$lead->pipeline_id] ?? [];
+                        $stages = $conversionStages[$lead->pipeline_id] ?? [];
+                        if (in_array((int) $lead->status_id, $stages, true)) {
+                            $history[] = [$lead->entity_updated_at?->timestamp ?? PHP_INT_MAX, PHP_INT_MAX, 1, (int) $lead->status_id];
+                        }
+                        foreach ($this->managerPipelineStageConversions($history, $stages) as $key => $metric) {
+                            $managers[$managerName][$key]['available'] = $managers[$managerName][$key]['available'] && $metric['available'];
+                            foreach (['count', 'base_count', 'bypass_count'] as $field) {
+                                $managers[$managerName][$key][$field] += $metric[$field];
+                            }
+                            if ($metric['count']) {
+                                $managers[$managerName]['conversion_lead_ids'][$key][(string) $lead->external_id] = true;
+                            }
+                            if ($metric['bypass_count']) {
+                                $managers[$managerName]['conversion_lead_ids'][$key.'_bypass'][(string) $lead->external_id] = true;
+                            }
+                        }
 
                         $customFields = $lead->custom_fields_values ?? [];
                         $isSuccess = isset($successPairs["{$lead->pipeline_id}:{$lead->status_id}"]);
@@ -2574,10 +2637,49 @@ class AmoTaskStatisticsService
             'project_field_name' => $locationFields[0]['name'],
             'city_field_name' => $locationFields[1]['name'],
             'vacancy_field_name' => $locationFields[2]['name'],
-            'managers' => array_map(fn (array $manager): array => [
-                ...$manager,
-                'projects' => $this->locationBreakdownList($manager['projects'], 'total_count'),
-            ], array_values($managers)),
+            'managers' => array_map(function (array $manager): array {
+                foreach (['qualified_to_ss', 'ss_to_schedule'] as $key) {
+                    $metric = &$manager[$key];
+                    $metric['percent'] = $metric['available'] && $metric['base_count'] > 0
+                        ? round($metric['count'] / $metric['base_count'] * 100, 1) : null;
+                    unset($metric);
+                }
+                $manager['projects'] = $this->locationBreakdownList($manager['projects'], 'total_count');
+
+                return $manager;
+            }, array_values($managers)),
+        ];
+    }
+
+    private function managerPipelineStageConversions(array $history, array $stages): array
+    {
+        sort($history);
+        $qualified = $ss = $scheduled = $qualifiedConverted = $qualifiedBypass = $bypass = false;
+        foreach ($history as [, , , $status]) {
+            if ($status === ($stages['qualified'] ?? null)) {
+                $qualified = true;
+            } elseif ($status === ($stages['ss'] ?? null)) {
+                $ss = true;
+                $qualifiedConverted = $qualifiedConverted || $qualified;
+            } elseif ($status === ($stages['schedule'] ?? null)) {
+                $scheduled = true;
+                $qualifiedConverted = $qualifiedConverted || $qualified;
+                $qualifiedBypass = $qualifiedBypass || ($qualified && !$ss);
+                $bypass = $bypass || !$ss;
+            }
+        }
+
+        return [
+            'qualified_to_ss' => [
+                'count' => (int) $qualifiedConverted, 'base_count' => (int) $qualified,
+                'bypass_count' => (int) $qualifiedBypass,
+                'available' => isset($stages['qualified'], $stages['ss'], $stages['schedule']),
+            ],
+            'ss_to_schedule' => [
+                'count' => (int) $scheduled, 'base_count' => (int) ($ss || $scheduled),
+                'bypass_count' => (int) $bypass,
+                'available' => isset($stages['ss'], $stages['schedule']),
+            ],
         ];
     }
 
@@ -3689,7 +3791,7 @@ class AmoTaskStatisticsService
         );
 
         return implode(':', [
-            'amo_manager_pipeline_stats',
+            'amo_manager_pipeline_stats_v2',
             $account->id,
             $version,
             $from?->timestamp ?? 'null',

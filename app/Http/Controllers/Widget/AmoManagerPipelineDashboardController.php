@@ -65,6 +65,7 @@ class AmoManagerPipelineDashboardController extends Controller
 
     public function overviewLeads(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService): JsonResponse
     {
+        $request->validate(['conversion' => ['sometimes', 'string', 'in:qualified_to_ss,qualified_to_ss_bypass,ss_to_schedule,ss_to_schedule_bypass']]);
         $installation = $this->installation($publicKey);
         [$from, $to] = $this->period($request);
         $config = $this->reportConfig($request, $installation);
@@ -82,6 +83,7 @@ class AmoManagerPipelineDashboardController extends Controller
                 (string) $request->query('project', ''),
                 (string) $request->query('city', ''),
                 (string) $request->query('vacancy', ''),
+                (string) $request->query('conversion', ''),
             ),
         ]);
     }
