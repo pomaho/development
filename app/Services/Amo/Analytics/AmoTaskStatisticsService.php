@@ -2546,7 +2546,7 @@ class AmoTaskStatisticsService
 
         if ($pipelineFound) {
             CrmEntitySnapshot::query()
-                ->select(['id', 'external_id', 'pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'entity_updated_at', 'custom_fields_values'])
+                ->select(['id', 'external_id', 'pipeline_id', 'status_id', 'responsible_user_id', 'entity_created_at', 'custom_fields_values'])
                 ->where('amo_account_id', $account->id)
                 ->where('entity_type', 'leads')
                 ->whereIn('pipeline_id', $pipelineIds)
@@ -2580,7 +2580,8 @@ class AmoTaskStatisticsService
                         $history = $conversionHistory[(string) $lead->external_id][$lead->pipeline_id] ?? [];
                         $stages = $conversionStages[$lead->pipeline_id] ?? [];
                         if (in_array((int) $lead->status_id, $stages, true)) {
-                            $history[] = [$lead->entity_updated_at?->timestamp ?? PHP_INT_MAX, PHP_INT_MAX, 1, (int) $lead->status_id];
+                            // The current status is the latest observation; unrelated timestamp updates must not affect cached metrics.
+                            $history[] = [PHP_INT_MAX, PHP_INT_MAX, 1, (int) $lead->status_id];
                         }
                         foreach ($this->managerPipelineStageConversions($history, $stages) as $key => $metric) {
                             $managers[$managerName][$key]['available'] = $managers[$managerName][$key]['available'] && $metric['available'];
@@ -3791,7 +3792,7 @@ class AmoTaskStatisticsService
         );
 
         return implode(':', [
-            'amo_manager_pipeline_stats_v2',
+            'amo_manager_pipeline_stats_v3',
             $account->id,
             $version,
             $from?->timestamp ?? 'null',

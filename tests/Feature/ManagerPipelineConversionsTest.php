@@ -226,4 +226,15 @@ class ManagerPipelineConversionsTest extends TestCase
         $this->assertEquals($this->metric(1, 1, 100.0, 1), $row['qualified_to_ss']);
         $this->assertEquals($this->metric(1, 1, 100.0, 1), $row['ss_to_schedule']);
     }
+
+    public function test_current_stage_is_latest_and_service_timestamp_changes_preserve_the_result(): void
+    {
+        $this->lead(1, [142, 110], ['status_id' => 142, 'entity_updated_at' => '2026-11-01']);
+        $before = $this->row();
+        $this->assertEquals($this->metric(1, 1, 100.0, 1), $before['qualified_to_ss']);
+        CrmEntitySnapshot::query()->where('entity_type', 'leads')->update(['entity_updated_at' => '2026-12-01']);
+        $this->assertSame($before, $this->row());
+        Cache::flush();
+        $this->assertSame($before, $this->row(), 'Cached and freshly calculated metrics must agree after unrelated timestamp updates.');
+    }
 }
