@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\AmoAccount;
 use App\Models\AmoAccountDashboardWidget;
 use App\Models\AmoUsersSnapshot;
-use App\Models\CrmCustomFieldSnapshot;
 use App\Models\CrmEntitySnapshot;
 use App\Models\CrmPipelineSnapshot;
 use App\Models\CrmPipelineStatusSnapshot;
