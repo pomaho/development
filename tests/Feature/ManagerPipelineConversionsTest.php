@@ -46,6 +46,8 @@ class ManagerPipelineConversionsTest extends TestCase
             (require database_path('migrations/'.$migration))->up();
         }
         DB::statement("ALTER TABLE crm_entity_snapshots ADD COLUMN event_type VARCHAR(64) GENERATED ALWAYS AS (json_extract(raw, '$.type')) VIRTUAL");
+        DB::statement("ALTER TABLE crm_entity_snapshots ADD COLUMN task_is_completed INTEGER GENERATED ALWAYS AS (json_extract(raw, '$.is_completed')) VIRTUAL");
+        DB::statement("CREATE INDEX ces_account_type_taskcompleted_created ON crm_entity_snapshots (amo_account_id, entity_type, task_is_completed, entity_created_at)");
         $this->service = app(AmoTaskStatisticsService::class);
         $this->account = AmoAccount::query()->create(['name' => 'Synthetic', 'base_domain' => 'synthetic.test']);
         $widget = DashboardWidget::query()->firstOrCreate(['code' => 'manager_pipeline_dashboard'], ['name' => 'Менеджеры подбор', 'component_key' => 'Widgets/Amo/ManagerPipelineDashboard', 'is_enabled' => true]);

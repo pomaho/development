@@ -265,6 +265,12 @@ class AmoManagerPipelineDashboardController extends Controller
         $avitoCabinets = $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to, $config);
         $funnel = $statisticsService->managerPipelineFunnel($installation->account, $from, $to, $config);
         $lossReasons = $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $config);
+        $taskRows = [];
+        foreach ($statisticsService->managerPipelineTaskStatistics($installation->account, $from, $to, $config) as $group) {
+            foreach ($group['users'] as $user) {
+                $taskRows[] = ['group_name' => $group['group_name'], ...$user];
+            }
+        }
         $conversionRows = array_map(function (array $row): array {
             foreach (['qualified_to_ss', 'ss_to_schedule'] as $key) {
                 $metric = $row[$key];
@@ -346,6 +352,12 @@ class AmoManagerPipelineDashboardController extends Controller
                 'totals' => false,
             ],
             ...WidgetExcelExportService::lossReasonSheets($lossReasons),
+            [
+                'title' => 'Просроченные задачи',
+                'columns' => ['group_name' => 'Команда', 'responsible_name' => 'Сотрудник', 'completed_count' => 'Выполнено', 'completed_overdue_count' => 'Просрочено', 'overdue_rate' => 'Доля просрочки, %'],
+                'rows' => $taskRows,
+                'totals' => false,
+            ],
         ]);
     }
 

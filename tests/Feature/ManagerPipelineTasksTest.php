@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
 class ManagerPipelineTasksTest extends TestCase
@@ -165,4 +166,28 @@ class ManagerPipelineTasksTest extends TestCase
         $this->getJson($url.'&user_id=10')->assertNotFound();
         $this->getJson(self::API.'task-statistics')->assertNotFound();
     }
+    public function test_excel_task_sheet_matches_selected_team_without_recalculating_task_history(): void
+    {
+        foreach ([1, 2, 3] as $team) {
+            $groups = $this->taskGroups($team);
+            DB::enableQueryLog(); DB::flushQueryLog();
+            $response = $this->get(self::API.'export?'.self::PERIOD.'&team='.$team)->assertOk();
+            $this->assertCount(0, collect(DB::getQueryLog())->filter(fn (array $q): bool => in_array('tasks', $q['bindings'], true)));
+            DB::disableQueryLog();
+            $file = tempnam(sys_get_temp_dir(), 'synthetic-manager-tasks-');
+            try {
+                file_put_contents($file, $response->streamedContent());
+                $book = IOFactory::load($file);
+                $sheet = $book->getSheetByName('Просроченные задачи');
+                $rows = $sheet->toArray(null, true, true, true);
+                array_shift($rows);
+                $this->assertSame(collect($groups)->pluck('users')->flatten(1)->count(), count($rows));
+                $this->assertSame(array_sum(array_column($groups, 'completed_count')), array_sum(array_column($rows, 'C')));
+                $this->assertSame(array_sum(array_column($groups, 'completed_overdue_count')), array_sum(array_column($rows, 'D')));
+                $this->assertSame([[1 => 'Альфа', 2 => 'Бета', 3 => 'Зета'][$team]], array_values(array_unique(array_column($rows, 'A'))));
+                $book->disconnectWorksheets();
+            } finally { unlink($file); }
+        }
+    }
+
 }

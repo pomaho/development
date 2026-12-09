@@ -7,6 +7,7 @@ import {
     SectionError, SectionSkeleton, useApiData, WidgetHeader,
 } from './_shared/uiKit';
 import { LocationBreakdownTable, type LocationBreakdownProject, type LocationFieldNames } from './_shared/LocationBreakdownTable';
+import { ManagerOverdueTasksSection, type TaskStatisticsGroup } from './_shared/ManagerOverdueTasksSection';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -126,6 +127,8 @@ type Links = {
     funnelLeads: string;
     lossReasons: string;
     lossReasonLeads: string;
+    taskStatistics: string;
+    userOverdueTasks: string;
     export: string;
 };
 
@@ -843,6 +846,7 @@ function ManagerPipelineTeamReport({ account, period, links, teams, team }: Omit
     const avitoCabinetState = useReportData<AvitoCabinetData>(links.avitoCabinetBreakdown, periodParams);
     const funnelState = useReportData<FunnelData>(links.funnel, periodParams);
     const lossReasonsState = useReportData<LossReasonsData>(links.lossReasons, periodParams);
+    const taskStatisticsState = useReportData<TaskStatisticsGroup[]>(links.taskStatistics, periodParams);
 
     const navigate = (nextTeam: string, nextFrom = period.from, nextTo = period.to) => {
         setLeadsFilter(null);
@@ -929,6 +933,13 @@ function ManagerPipelineTeamReport({ account, period, links, teams, team }: Omit
                         state={shiftState}
                         leadsUrl={links.shiftLeads}
                         onOpenLeads={openLeads}
+                    />
+
+                    <ManagerOverdueTasksSection
+                        state={taskStatisticsState}
+                        userOverdueTasksUrl={links.userOverdueTasks}
+                        params={periodParams}
+                        baseDomain={account.base_domain}
                     />
 
                     <AvitoCabinetSection
