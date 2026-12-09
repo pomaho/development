@@ -47,6 +47,8 @@ class AmoManagerPipelineDashboardController extends Controller
                 'funnelLeads' => route('api.widgets.amo.manager-pipeline-dashboard.funnel-leads', $publicKey),
                 'lossReasons' => route('api.widgets.amo.manager-pipeline-dashboard.loss-reasons', $publicKey),
                 'lossReasonLeads' => route('api.widgets.amo.manager-pipeline-dashboard.loss-reason-leads', $publicKey),
+                'taskStatistics' => route('api.widgets.amo.manager-pipeline-dashboard.task-statistics', $publicKey),
+                'userOverdueTasks' => route('api.widgets.amo.manager-pipeline-dashboard.user-overdue-tasks', $publicKey),
                 'export' => route('api.widgets.amo.manager-pipeline-dashboard.export', $publicKey),
             ],
         ]);
@@ -210,6 +212,28 @@ class AmoManagerPipelineDashboardController extends Controller
                 (string) $request->query('vacancy', ''),
             ),
         ]);
+    }
+
+    public function taskStatistics(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService): JsonResponse
+    {
+        $installation = $this->installation($publicKey);
+        [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
+
+        return response()->json(['data' => $statisticsService->managerPipelineTaskStatistics($installation->account, $from, $to, $config)]);
+    }
+
+    public function userOverdueTasks(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService): JsonResponse
+    {
+        $installation = $this->installation($publicKey);
+        $validated = $request->validate(['user_id' => ['required', 'integer', 'min:1']]);
+        [$from, $to] = $this->period($request);
+        $config = $this->reportConfig($request, $installation);
+        $groups = $statisticsService->managerPipelineTaskStatistics($installation->account, $from, $to, $config);
+        $userId = (int) $validated['user_id'];
+        abort_unless(collect($groups)->pluck('users')->flatten(1)->contains('responsible_user_id', $userId), 404);
+
+        return response()->json(['data' => $statisticsService->userOverdueTasks($installation->account, $userId, $from, $to)]);
     }
 
     public function export(Request $request, string $publicKey, AmoTaskStatisticsService $statisticsService, WidgetExcelExportService $excelExport): StreamedResponse

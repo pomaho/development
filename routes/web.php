@@ -209,6 +209,12 @@ Route::get('/api/widgets/amo/{publicKey}/manager-pipeline-dashboard/loss-reason-
 Route::get('/api/widgets/amo/{publicKey}/manager-pipeline-dashboard/export', [AmoManagerPipelineDashboardController::class, 'export'])
     ->middleware('amo-widget-frame-policy')
     ->name('api.widgets.amo.manager-pipeline-dashboard.export');
+Route::get('/api/widgets/amo/{publicKey}/manager-pipeline-dashboard/task-statistics', [AmoManagerPipelineDashboardController::class, 'taskStatistics'])
+    ->middleware('amo-widget-frame-policy')
+    ->name('api.widgets.amo.manager-pipeline-dashboard.task-statistics');
+Route::get('/api/widgets/amo/{publicKey}/manager-pipeline-dashboard/user-overdue-tasks', [AmoManagerPipelineDashboardController::class, 'userOverdueTasks'])
+    ->middleware('amo-widget-frame-policy')
+    ->name('api.widgets.amo.manager-pipeline-dashboard.user-overdue-tasks');
 
 // Manager Topup Dashboard
 Route::get('/api/widgets/amo/{publicKey}/manager-topup/data', [AmoManagerTopupController::class, 'data'])

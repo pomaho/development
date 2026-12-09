@@ -538,6 +538,38 @@ class AmoTaskStatisticsService
         return ['leads' => $leads, 'total' => $total, 'limited' => $total > $limit, 'limit' => $limit];
     }
 
+    public function managerPipelineTaskStatistics(AmoAccount $account, ?Carbon $from = null, ?Carbon $to = null, array $config = []): array
+    {
+        // Reuse the source report's task cache; switching teams only regroups its user rows.
+        $users = AmoUsersSnapshot::query()->where('amo_account_id', $account->id)->where('is_active', true)
+            ->when(isset($config['manager_team_id']), function ($query) use ($config): void {
+                $teamId = (int) $config['manager_team_id'];
+                $teamId > 0 ? $query->where('group_id', $teamId) : $query->where(fn ($q) => $q->whereNull('group_id')->orWhere('group_id', 0));
+            })->get()->keyBy('amo_user_id');
+        $groups = [];
+        foreach ($this->statistics($account, $from, $to) as $sourceGroup) {
+            foreach ($sourceGroup['users'] as $row) {
+                $user = $users->get($row['responsible_user_id']);
+                if ($user === null) {
+                    continue;
+                }
+                $groupId = (int) $user->group_id;
+                $groups[$groupId] ??= ['group_id' => $groupId ?: null, 'group_name' => $this->groupName($user), 'users' => []];
+                $row['responsible_name'] = $user->name;
+                $groups[$groupId]['users'][] = $row;
+            }
+        }
+
+        return collect($groups)->map(function (array $group): array {
+            $group['users'] = collect($group['users'])->sortByDesc('completed_count')->values()->all();
+            $group['completed_count'] = array_sum(array_column($group['users'], 'completed_count'));
+            $group['completed_overdue_count'] = array_sum(array_column($group['users'], 'completed_overdue_count'));
+            $group['overdue_rate'] = $group['completed_count'] > 0 ? round($group['completed_overdue_count'] / $group['completed_count'] * 100, 1) : 0.0;
+
+            return $group;
+        })->sortBy('group_name')->values()->all();
+    }
+
     public function managerPipelineTeams(AmoAccount $account): array
     {
         return AmoUsersSnapshot::query()
