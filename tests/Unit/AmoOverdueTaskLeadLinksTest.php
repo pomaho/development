@@ -29,6 +29,8 @@ class AmoOverdueTaskLeadLinksTest extends TestCase
         ] as $migration) {
             (require database_path('migrations/'.$migration))->up();
         }
+        \Illuminate\Support\Facades\DB::statement("ALTER TABLE crm_entity_snapshots ADD COLUMN task_is_completed INTEGER GENERATED ALWAYS AS (json_extract(raw, '$.is_completed')) VIRTUAL");
+        \Illuminate\Support\Facades\DB::statement("CREATE INDEX ces_account_type_taskcompleted_created ON crm_entity_snapshots (amo_account_id, entity_type, task_is_completed, entity_created_at)");
         $this->account = AmoAccount::create(['name' => 'Synthetic', 'base_domain' => 'synthetic.test']);
         $this->service = new AmoTaskStatisticsService();
     }

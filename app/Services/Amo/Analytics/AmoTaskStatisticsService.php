@@ -248,9 +248,13 @@ class AmoTaskStatisticsService
 
         CrmEntitySnapshot::query()
             ->select(['id', 'entity_created_at', 'raw', 'embedded', 'name'])
+            ->forceIndex('ces_account_type_taskcompleted_created')
             ->where('amo_account_id', $account->id)
             ->where('entity_type', 'tasks')
+            ->where('task_is_completed', true)
             ->where('responsible_user_id', $userId)
+            ->when($from, fn ($q) => $q->where('entity_created_at', '>=', $from))
+            ->when($to, fn ($q) => $q->where('entity_created_at', '<=', $to))
             ->orderBy('id')
             ->chunkById(500, function ($chunk) use (&$tasks, $from, $to): void {
                 foreach ($chunk as $task) {

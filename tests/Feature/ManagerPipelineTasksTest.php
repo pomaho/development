@@ -13,6 +13,7 @@ use App\Services\Amo\Analytics\AmoTaskStatisticsService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
@@ -190,4 +191,13 @@ class ManagerPipelineTasksTest extends TestCase
         }
     }
 
+    public function test_task_details_do_not_load_open_or_out_of_period_history(): void
+    {
+        $this->taskGroups(1);
+        $loaded = 0;
+        Event::listen('eloquent.retrieved: '.CrmEntitySnapshot::class, function () use (&$loaded): void { $loaded++; });
+        $this->getJson(self::API.'user-overdue-tasks?'.self::PERIOD.'&team=1&user_id=10')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.lead_id', 501);
+        $this->assertSame(3, $loaded, 'Only the three completed tasks in the period should be hydrated; old/open history must stay in SQL.');
+    }
 }
