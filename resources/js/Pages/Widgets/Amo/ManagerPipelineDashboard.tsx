@@ -339,7 +339,7 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
                     <table className="w-full text-left text-sm">
                         <thead className="bg-gradient-to-r from-slate-50 to-slate-100/50">
                             <tr>
-                                <th className="sticky left-0 bg-slate-50 px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Менеджер</th>
+                                <th className="bg-slate-50 px-5 py-3.5 text-xs font-semibold uppercase tracking-wider text-slate-500 sm:sticky sm:left-0">Менеджер</th>
                                 <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Сделок за период</th>
                                 <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Встал в график</th>
                                 <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Конверсия</th>
@@ -360,7 +360,7 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
                                 return (
                                 <Fragment key={row.name}>
                                 <tr className="transition-colors hover:bg-violet-50/50">
-                                    <td className="sticky left-0 bg-white px-5 py-3.5 font-semibold text-gray-900">
+                                    <td className="bg-white px-5 py-3.5 font-semibold text-gray-900 sm:sticky sm:left-0">
                                         <button
                                             type="button"
                                             onClick={() => toggleExpanded(row.name)}
