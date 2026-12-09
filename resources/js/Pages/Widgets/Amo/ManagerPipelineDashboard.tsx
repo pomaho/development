@@ -15,12 +15,15 @@ type Account = { name: string; base_domain: string };
 type Period = { from: string; to: string; source: string; preset: string | null; label: string };
 
 type StageCount = { status_id: number; count: number; percent: number };
+type StageConversion = { count: number; base_count: number; percent: number | null; bypass_count: number; available: boolean };
 
 type OverviewRow = {
     name: string;
     total_count: number;
     success_count: number;
     conversion_rate: number;
+    qualified_to_ss: StageConversion;
+    ss_to_schedule: StageConversion;
     stage_counts: StageCount[];
     projects: LocationBreakdownProject<'total_count' | 'success_count'>[];
 };
@@ -274,6 +277,24 @@ function CountButton({ value, tone, onClick }: { value: number; tone?: 'default'
 
 // ─── Overview section ───────────────────────────────────────────────────────
 
+function StageConversionCell({ metric, onOpen, onBypass }: { metric: StageConversion; onOpen: () => void; onBypass: () => void }) {
+    if (!metric.available) return <td className="px-4 py-3.5 text-right text-slate-400" title="В воронке не найдены необходимые этапы">—</td>;
+    return (
+        <td className="px-4 py-3.5 text-right">
+            <div className="whitespace-nowrap">
+                <CountButton value={metric.count} onClick={onOpen} />
+                <span className="ml-1.5 text-xs text-slate-500">из {metric.base_count} · {metric.percent === null ? '—' : `${metric.percent}%`}</span>
+            </div>
+            {metric.bypass_count > 0 && (
+                <button type="button" className="mt-1 whitespace-nowrap text-xs text-amber-700 underline-offset-2 hover:underline" onClick={onBypass}
+                    title="Встал в график без ранее зафиксированного СС в доступной истории. При неполной истории фактический маршрут неизвестен.">
+                    Обход СС: {metric.bypass_count}
+                </button>
+            )}
+        </td>
+    );
+}
+
 function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
     state: LoadState<OverviewData>;
     leadsUrl: string;
@@ -308,6 +329,11 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
             description={`Воронка: ${data.pipeline_name}. Только закрытые сделки, созданные в выбранном периоде («${data.success_status_name}» + «Закрыто и не реализовано») — сделки в работе не учитываются, поэтому «Сделок за период» = «${data.success_status_name}» + отказы. Колонки по этапам — реально ли сделка была на этом статусе (по истории переходов и текущему статусу; переходы фиксируются примерно с 1 августа 2026, более ранние — только по текущему статусу). Нажмите на число — откроется список сделок.`}
             aside={<AccentSummary label="Всего сделок" value={data.total_count} note={`Встал в график: ${data.success_count}`} tone="brand" />}
         >
+            <p className="border-b border-slate-100 px-5 py-3 text-xs leading-relaxed text-slate-500">
+                В новых конверсиях прямой выход в график учитывается как прохождение СС. База второй конверсии — сделки на СС и прямые выходы в график без дублей.
+                {' '}«Обход СС» означает выход в график без ранее зафиксированного СС в доступной истории; история до 1 августа 2026 может быть неполной.
+                {' '}При пустой базе процент не рассчитывается (—). Учитывается достижение этапа по истории, даже если сделка позднее закрыта с отказом.
+            </p>
             {data.rows.length > 0 ? (
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
@@ -317,6 +343,10 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
                                 <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Сделок за период</th>
                                 <th className="px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">Встал в график</th>
                                 <th className="px-4 py-3.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Конверсия</th>
+                                <th className="min-w-52 px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500"
+                                    title="Из сделок с зафиксированной квалификацией: дошли до СС или напрямую в график после квалификации.">Конверсия Квал. лид в Направлен на СС</th>
+                                <th className="min-w-52 px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500"
+                                    title="Достигли графика / (были на СС или вышли в график напрямую). Каждая сделка считается один раз.">Конверсия Направлен на СС в Встал в график</th>
                                 {data.stages.map((stage) => (
                                     <th key={stage.status_id} className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
                                         {stage.name}
@@ -362,6 +392,12 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
                                             <span className="w-12 text-right text-sm font-semibold tabular-nums text-slate-600">{clampPercent(row.conversion_rate)}%</span>
                                         </div>
                                     </td>
+                                    {(['qualified_to_ss', 'ss_to_schedule'] as const).map((key) => (
+                                        <StageConversionCell key={key} metric={row[key]}
+                                            onOpen={() => onOpenLeads({ leadsUrl, manager: row.name, extraParams: { conversion: key }, label: `${row.name} — ${key === 'qualified_to_ss' ? 'Квал. лид → СС (включая прямой выход в график)' : 'СС → Встал в график'}` })}
+                                            onBypass={() => onOpenLeads({ leadsUrl, manager: row.name, extraParams: { conversion: `${key}_bypass` }, label: `${row.name} — Обход СС (без ранее зафиксированного СС)` })}
+                                        />
+                                    ))}
                                     {row.stage_counts.map((stage) => {
                                         const stageName = data.stages.find((s) => s.status_id === stage.status_id)?.name ?? '';
                                         return (
@@ -382,7 +418,7 @@ function OverviewSection({ state, leadsUrl, funnelLeadsUrl, onOpenLeads }: {
                                 </tr>
                                 {isExpanded && (
                                     <tr>
-                                        <td className="bg-slate-50/60 px-5 py-3" colSpan={4 + data.stages.length}>
+                                        <td className="bg-slate-50/60 px-5 py-3" colSpan={6 + data.stages.length}>
                                             {/* The table scrolls sideways (one column per stage); keep the drill-down pinned to the visible left part. */}
                                             <div className="sticky left-5 max-w-5xl">
                                                 <LocationBreakdownTable

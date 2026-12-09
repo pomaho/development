@@ -241,6 +241,17 @@ class AmoManagerPipelineDashboardController extends Controller
         $avitoCabinets = $statisticsService->managerPipelineAvitoCabinetBreakdown($installation->account, $from, $to, $config);
         $funnel = $statisticsService->managerPipelineFunnel($installation->account, $from, $to, $config);
         $lossReasons = $statisticsService->managerPipelineLossReasons($installation->account, $from, $to, $config);
+        $conversionRows = array_map(function (array $row): array {
+            foreach (['qualified_to_ss', 'ss_to_schedule'] as $key) {
+                $metric = $row[$key];
+                $row[$key.'_display'] = $metric['available']
+                    ? $metric['count'].' из '.$metric['base_count'].' · '.($metric['percent'] === null ? '—' : $metric['percent'].'%')
+                        .($metric['bypass_count'] > 0 ? ' (обход СС по доступной истории: '.$metric['bypass_count'].')' : '')
+                    : '— (не найдены этапы)';
+            }
+
+            return $row;
+        }, $overview['rows']);
 
         return $excelExport->exportFlatOnly(WidgetExcelExportService::filename($from, $to), [
             [
@@ -250,8 +261,10 @@ class AmoManagerPipelineDashboardController extends Controller
                     'total_count' => 'Сделок за период',
                     'success_count' => 'Встал в график',
                     'conversion_rate' => 'Конверсия, %',
+                    'qualified_to_ss_display' => 'Конверсия Квал. лид в Направлен на СС (включая прямые выходы)',
+                    'ss_to_schedule_display' => 'Конверсия Направлен на СС в Встал в график (база: СС + прямые выходы)',
                 ],
-                'rows' => $overview['rows'],
+                'rows' => $conversionRows,
                 // Summing conversion_rate percentages across rows produces a
                 // meaningless number, not a blended rate — no totals row for this sheet.
                 'totals' => false,

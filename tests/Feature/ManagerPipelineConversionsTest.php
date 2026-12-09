@@ -178,6 +178,29 @@ class ManagerPipelineConversionsTest extends TestCase
         $this->getJson(self::API.'overview-leads?conversion=unknown')->assertUnprocessable();
     }
 
+    public function test_excel_preserves_existing_columns_and_exports_both_conversions_and_bypass(): void
+    {
+        for ($i = 1; $i <= 40; $i++) {
+            $this->lead($i, [110, $i <= 2 ? 142 : 143]);
+        }
+        $response = $this->get(self::API.'export?'.self::PERIOD.'&team=1')->assertOk();
+        $file = tempnam(sys_get_temp_dir(), 'synthetic-stage-conversions-');
+        try {
+            file_put_contents($file, $response->streamedContent());
+            $workbook = IOFactory::load($file);
+            $sheet = $workbook->getSheetByName('Менеджеры — конверсия');
+            $this->assertSame(40, $sheet->getCell('B2')->getValue());
+            $this->assertSame(2, $sheet->getCell('C2')->getValue());
+            $this->assertEquals(5, $sheet->getCell('D2')->getValue());
+            $this->assertSame('2 из 40 · 5% (обход СС по доступной истории: 2)', $sheet->getCell('E2')->getValue());
+            $this->assertSame('2 из 2 · 100% (обход СС по доступной истории: 2)', $sheet->getCell('F2')->getValue());
+            $this->assertSame('F', $sheet->getHighestColumn());
+            $workbook->disconnectWorksheets();
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function test_same_event_before_and_after_order_and_reliable_history_window(): void
     {
         $this->lead(1, [142]);
